@@ -469,11 +469,24 @@ export default class Spaces extends View {
   // Only the drawn list is shorter; ordering and the compact rail see every row.
   opened(rows) {
     let cut = Infinity;
-    return rows.filter(r => {
+    const visible = rows.filter(r => {
       if (r.depth > cut) return false;
       cut = r.kids && this.foldedSpaces?.has(r.w.id) ? r.depth : Infinity;
       return true;
     });
+    // A new sibling extends the previous one's rail through its descendants.
+    const paths = new Map();
+    for (const r of visible) {
+      const machine = r.w.machine ?? null;
+      const path = paths.get(machine) ?? [];
+      if (path[r.depth]) path[r.depth].continues = true;
+      path.length = r.depth;
+      r.continues = false;
+      r.rails = path.slice(1);
+      path.push(r);
+      paths.set(machine, path);
+    }
+    return visible;
   }
 
   // The rows, under a header per machine once one isn't this computer.
@@ -597,7 +610,7 @@ export default class Spaces extends View {
       .when(g.behind > 0, (el) => el.child(div().flex_none().text_color(t.ansi1).child(`\u2193${g.behind}`)));
   }
 
-  row({ w, i, g, depth, root, kids }, t) {
+  row({ w, i, g, depth, root, kids, continues, rails = [] }, t) {
     const on = w.active;
     const fromIndex = this.pressed === null ? -1 : spaces().findIndex(s => s.id === this.pressed);
     const colors = this.colorsView ?? {};
@@ -651,7 +664,7 @@ export default class Spaces extends View {
         h_flex()
           .gap(5)
           .items_center()
-          .when(depth > 0, el => el.pl(16 * depth).child(svg("mods/workspace-chrome/branch.svg").size(12).flex_none().text_color(t.dim)))
+          .when(depth > 0, el => el.pl(16 * depth + 7).child(div().size(5).rounded(3).flex_none().bg(on ? t.accent : t.muted)))
           .when(!(depth > 0), el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(w.name))))
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground)
             .when(on, el => el.font_bold()).tooltip(w.name).child(w.name))
@@ -662,7 +675,17 @@ export default class Spaces extends View {
           .when(Boolean(g), el => el.child(this.fetchButton(w, g, t)))
           .when(Boolean(kids), el => el.child(this.foldButton(w, t))),
       )
-      .when(depth > 0, el => el.child(div().absolute().left(16 * depth).top(0).bottom(0).w(1).bg(t.dim).opacity(0.25)));
+      .when(depth > 0, el => {
+        const line = () => div().absolute().bg(t.dim).opacity(0.55);
+        for (const [i, ancestor] of rails.entries()) {
+          if (ancestor?.continues) el.child(line().left(17 + 16 * i).top(0).bottom(0).w(1));
+        }
+        const x = 1 + 16 * depth;
+        const mid = rowHeight({ depth }) / 2;
+        return el.child(line().left(x).top(0).h(continues ? mid * 2 : mid).w(1))
+          .child(line().left(x).top(mid).w(14).h(1))
+          .when(kids && !this.foldedSpaces?.has(w.id), node => node.child(line().left(x + 16).top(mid + 3).bottom(0).w(1)));
+      });
   }
 
   // The stack chevron, trailing like the machine headers so no row re-indents.

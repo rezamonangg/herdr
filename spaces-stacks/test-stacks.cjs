@@ -100,6 +100,11 @@ async function main() {
       'a worktree nests under the worktree its PR targets, depth-first');
     assert.deepEqual([...rows.filter(r => r.root).map(r => r.w.id)], ['main'], 'one repo, one refresh control');
     console.log('PASS stack depth follows the PR base branch');
+    view.opened(rows);
+    assert.equal(by('a').continues, true, 'the repo rail continues to sibling c');
+    assert.equal(by('b').rails[0], by('a'), 'the repo rail crosses the nested PR row');
+    assert.equal(by('b').continues, false, 'the last stacked PR ends in an elbow');
+    assert.equal(by('c').continues, false, 'the last worktree ends the repo rail');
 
     // The refresh control asks for this repo, then spins until the answer lands.
     const control = () => view.row(by('main'), t).items[0].items.find(c => c.id === 'prr-main');
