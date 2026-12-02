@@ -52,7 +52,7 @@ async function main() {
     const setShared = (k, v) => storage.set(k, v);
     let spaces = [];
     const { Spaces } = vm.runInNewContext(`${source}\n({ Spaces })`, {
-      View: class {}, Popover: { new: () => element('popover') }, div: () => element('div'), h_flex: () => element('row'), v_flex: () => element('col'),
+      View: class {}, div: () => element('div'), h_flex: () => element('row'), v_flex: () => element('col'),
       svg: (p) => element(p), exec, shared, setShared,
       run: (name, args) => { moves.push([name, args]); return null; },
       notify: () => null, theme: () => ({}), machines: () => [], window: () => ({ active: false }),
@@ -100,22 +100,13 @@ async function main() {
       'a worktree nests under the worktree its PR targets, depth-first');
     assert.deepEqual([...rows.filter(r => r.root).map(r => r.w.id)], ['main'], 'one repo, one refresh control');
     console.log('PASS stack depth follows the PR base branch');
-    view.opened(rows);
-    assert.equal(by('a').continues, true, 'the repo rail continues to sibling c');
-    assert.equal(by('b').rails[0], by('a'), 'the repo rail crosses the nested PR row');
-    assert.equal(by('b').continues, false, 'the last stacked PR ends in an elbow');
-    assert.equal(by('c').continues, false, 'the last worktree ends the repo rail');
-
-    // The refresh control asks for this repo, then spins until the answer lands.
-    const menu = (id) => view.row(by(id), t).items[0].items.flatMap(c => c.items).find(c => c.kind === 'popover');
-    menu('main').events.on_open_change(true, { notify() {} });
-    const control = menu('main').content.items.find(c => c.id === 'prr-main');
-    assert.ok(menu('main').content.items.some(c => c.id === 'branch-main'), 'main checkout offers branch switching');
+    const stack = rows;
+    const control = view.row(by('main'), t).items[0].items.find(c => c.id === 'prr-main');
     const busyTimers = [];
     control.events.on_click({}, { stop_propagation() {}, notify() {}, timer: { after(ms) { busyTimers.push(ms); } } });
     assert.equal(storage.get('github-spaces.want')?.repo, repo, 'the refresh control asks for its own repo');
     assert.deepEqual(busyTimers, [2500], 'and marks the glyph busy on a timer');
-    assert.ok(menu('main').trigger.items[0].kind.endsWith('/spinner.svg'), 'the glyph spins while it waits');
+    assert.ok(view.refreshButton(by('main').w, by('main').g, t).items[0].kind.endsWith('/spinner.svg'), 'the glyph spins while it waits');
     view.repoBusy = null;
     console.log('PASS refresh control asks for its repo and spins');
 
@@ -295,18 +286,12 @@ async function main() {
     assert.ok(mergedMark.items[0].kind.endsWith('/circle-check.svg'), 'merged beats conflict');
     console.log('PASS marks render from published PR data');
 
-    // A worktree named by task rather than by branch still shows its branch.
-    const tail = view.gitTail({ name: 'repo', branch: 'chore/daily-report', ahead: 1, behind: 0, linked: true }, 1, 'daily proxy usage reporter', t, { id: 'x' });
-    assert.ok(tail.items.some(i => i.items?.[0] === 'chore/daily-report'), 'a worktree named differently shows its branch');
-    const quiet = view.gitTail({ name: 'repo', branch: 'debug-bustem', ahead: 0, behind: 0, linked: true }, 1, 'debug-bustem', t, { id: 'y' });
-    assert.ok(!quiet.items.some(i => i.items?.[0] === 'debug-bustem'), 'a worktree named after its branch repeats nothing');
-    const checkout = { name: 'repo', branch: 'feat/local-pprof', linked: true };
-    assert.equal(view.gitTail(checkout, 1, 'feat-local-pprof', t, { id: 'y' }).items.length, 0);
-    const mainTail = view.gitTail({ ...checkout, linked: false }, 0, 'feat-local-pprof', t, { id: 'y' });
-    assert.ok(mainTail.items.some(i => i.items[0] === checkout.branch), 'the main checkout still identifies its branch');
-    console.log('PASS worktree rows show a branch only when the name differs');
+    for (const id of ['a', 'b']) {
+      const line = view.row(stack.find(r => r.w.id === id), t).items[1];
+      const branch = line.items.find(c => c.id === `branch-${id}`);
+      assert.equal(branch.items[1].items[0], stack.find(r => r.w.id === id).g.branch, 'the checkout branch is visible beneath the name');
+    }
 
-    // --- git state and the fetch arrow (the viewer owns git; no gh here) ---
     view.watch = () => {};
     const key = JSON.stringify([null, cwd]);
     async function verify(name, ahead, behind, label) {
@@ -314,13 +299,9 @@ async function main() {
       const g = view.git[key];
       assert.ok(g, `${name}: git state loaded`);
       assert.deepEqual([g.ahead, g.behind], [ahead, behind], name);
-      view.actionSpace = 'main';
-      const popup = view.actions({ id: 'main' }, g, null, t).items[0];
-      assert.equal(popup.trigger.items[0], label);
-      assert.ok(popup.content.items.some(i => i.id === 'frb-main'), 'fetch/rebase is an explicit menu action');
-      if (ahead && behind) {
-        assert.match(popup.content.items[0].items[0], /Diverged/);
-      }
+      const button = view.fetchButton({ id: 'main' }, g, t);
+      assert.equal(button.items[1]?.items[0] ?? '', label);
+      if (ahead && behind) assert.match(button.tooltip, /Diverged/);
       console.log(`PASS ${name}: ahead ${ahead}, behind ${behind}`);
     }
     git('init', '--bare', path.join(dir, 'origin.git'));
@@ -334,7 +315,7 @@ async function main() {
     git('checkout', '-b', 'feature');
     fs.writeFileSync(path.join(cwd, 'feature.txt'), 'feature\n');
     git('add', '.'); git('commit', '-m', 'feature'); git('push', '-u', 'origin', 'feature');
-    await verify('up to date', 0, 0, '⋯');
+    await verify('up to date', 0, 0, '');
     fs.writeFileSync(path.join(cwd, 'remote.txt'), 'remote\n');
     git('add', '.'); git('commit', '-m', 'remote change'); git('push');
     git('reset', '--hard', 'HEAD~'); // Only this disposable fixture, never a user's checkout.
