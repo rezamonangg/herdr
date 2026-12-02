@@ -10,7 +10,7 @@
 // reorder.
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, ScrollHandle, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle, InputState, Input, Popover } from "gpui-base";
 import { spaces, machines, panes, run, openOverlay, closeOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, notify, props, nextCommand } from "herdr";
 
 function find(node, id) {
@@ -600,17 +600,10 @@ export default class Spaces extends View {
       .text_color(t.dim)
       .when(Boolean(repo), (el) => el.child(div().min_w(0).truncate().child(repo)))
       .when(Boolean(repo && branch), (el) => el.child(div().flex_none().child("\u00b7")))
-      .when(Boolean(branch) && !g.linked, (el) => el.child(div().id(`branch-${w.id}`).min_w(0).truncate().cursor_pointer().hover(s => s.text_color(t.foreground))
-        .tooltip("Switch branch")
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => { cx.stop_propagation(); this.openBranches(w); })
-        .child(branch)))
-      .when(Boolean(branch) && g.linked, (el) => el.child(div().min_w(0).max_w(115).truncate().tooltip(branch).child(branch)))
-      .when(g.ahead > 0, (el) => el.child(div().flex_none().text_color(t.ansi2).child(`\u2191${g.ahead}`)))
-      .when(g.behind > 0, (el) => el.child(div().flex_none().text_color(t.ansi1).child(`\u2193${g.behind}`)));
+      .when(Boolean(branch), (el) => el.child(div().min_w(0).max_w(115).truncate().tooltip(branch).child(branch)));
   }
 
-  row({ w, i, g, depth, root, kids, continues, rails = [] }, t) {
+  row({ w, i, g, depth, kids, continues, rails = [] }, t) {
     const on = w.active;
     const fromIndex = this.pressed === null ? -1 : spaces().findIndex(s => s.id === this.pressed);
     const colors = this.colorsView ?? {};
@@ -666,15 +659,13 @@ export default class Spaces extends View {
           .items_center()
           .when(depth > 0, el => el.pl(16 * depth + 7).child(div().size(on ? 5 : 4).rounded(3).flex_none().bg(on ? t.accent : t.dim)))
           .when(!(depth > 0), el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(w.name))))
+          .when(Boolean(kids), el => el.child(this.foldButton(w, t)))
+          .when(Boolean(g), el => el.child(this.actions(w, g, pr, t)))
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground)
             .when(on, el => el.font_bold()).tooltip(w.name).child(w.name))
           // A plain space shows open PRs only; old merged ones are noise.
           .child(g ? this.gitTail(g, depth, w.name, t, w) : div().flex_1())
-          .when(Boolean(root) && Boolean(g?.branch), el => el.child(this.refreshButton(w, g, t)))
-          .when(pr && (depth > 0 || pr.state === "OPEN"), el => el.child(this.prMark(pr, t, w.id)))
-          .when(Boolean(g), el => el.child(this.fetchButton(w, g, t)))
-          .when(Boolean(kids), el => el.child(this.foldButton(w, t)))
-          .when(!kids && Boolean(g), el => el.child(div().size(16).flex_none())),
+          .when(pr && (depth > 0 || pr.state === "OPEN"), el => el.child(this.prMark(pr, t, w.id))),
       )
       .when(depth > 0, el => {
         const line = () => div().absolute().bg(t.dim).opacity(0.38);
@@ -689,7 +680,7 @@ export default class Spaces extends View {
       });
   }
 
-  // The stack chevron, trailing like the machine headers so no row re-indents.
+  // The stack chevron folds the tree without switching spaces.
   // Its mouse-down is stopped, or the row would start a drag or select instead.
   foldButton(w, t) {
     const folded = this.foldedSpaces?.has(w.id);
@@ -755,26 +746,36 @@ export default class Spaces extends View {
       .child(svg(status === "conflict" ? "mods/spaces-stacks/conflict.svg" : `mods/workspace-chrome/${look[0]}.svg`)
         .size(13).flex_none().text_color(look[1])
         .when(status === "run", el => el.spin(900)))
-      .child(div().id(`pr-open-${pr.number}`).min_w(34).text_right().text_size(10.5).text_color(t.muted).cursor_pointer()
-        .hover(s => s.text_color(t.accent)).tooltip("Open PR on GitHub")
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => { cx.stop_propagation(); if (pr.url) cx.open_url(pr.url); })
+      .child(div().min_w(34).text_right().text_size(10.5).text_color(t.muted)
         .child(`#${pr.number}`));
   }
 
-  // Ask github-spaces to resolve every branch in this repo again. One repo at a
-  // time, on demand; there is no global refresh. The glyph spins for a moment
-  // because the answer is not local: the marks themselves move when it lands.
-  refreshButton(w, g, t) {
-    const busy = this.repoBusy?.repo === g.repo && Date.now() - this.repoBusy.at < 2500;
-    return h_flex().id(`prr-${w.id}`).flex_none().items_center().justify_center().size(16).rounded(4).cursor_pointer()
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => { cx.stop_propagation(); this.refreshPRs(g, cx); })
-      .hover(s => s.bg(t.hover))
-      .tooltip("Refresh this repo's PR status")
-      .child(busy
-        ? svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.accent).spin(900)
-        : div().text_size(13).text_color(t.muted).child("\u21bb"));
+  actions(w, g, pr, t) {
+    const delta = [g.ahead > 0 && `↑${g.ahead}`, g.behind > 0 && `↓${g.behind}`].filter(Boolean).join(" ");
+    const busy = this.rebasing[w.id] || this.repoBusy?.repo === g.repo;
+    const open = this.actionSpace === w.id;
+    const trigger = h_flex().id(`actions-${w.id}`).flex_none().h(20).min_w(18).px(3).items_center().justify_center()
+      .rounded(4).cursor_pointer().hover(s => s.bg(t.hover)).tooltip(`Git actions · ${w.name}`)
+      .text_size(delta ? 10.5 : 13).text_color(delta ? t.foreground : t.dim)
+      .child(busy ? svg("mods/workspace-chrome/spinner.svg").size(12).spin(900) : delta || "⋯");
+    const action = (id, label, perform) => h_flex().id(`${id}-${w.id}`).h(27).px(7).rounded(4).items_center()
+      .cursor_pointer().hover(s => s.bg(t.hover)).child(label)
+      .on_click((_e, cx) => { cx.stop_propagation(); this.actionSpace = null; cx.notify(); perform(cx); });
+    return h_flex().flex_none().on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .child(Popover.new(`git-menu-${w.id}`).open(open).trigger(trigger)
+        .on_open_change((show, cx) => {
+          if (show || this.actionSpace === w.id) this.actionSpace = show ? w.id : null;
+          cx.notify();
+        })
+        .when(open, el => el.content(v_flex().w(220).p(5).rounded(6).border(1).border_color(t.input)
+          .bg(t.popover).text_size(12).text_color(t.foreground)
+          .when(Boolean(delta), menu => menu.child(div().px(7).py(4).text_size(11).text_color(t.muted)
+            .child(g.ahead && g.behind ? `Diverged · ${g.ahead} ahead, ${g.behind} behind`
+              : g.ahead ? `${g.ahead} ahead of upstream` : `${g.behind} behind upstream`)))
+          .child(action("frb", "Fetch and rebase", cx => this.fetchRebase(w, cx)))
+          .when(!g.linked, menu => menu.child(action("branch", "Switch branch…", () => this.openBranches(w))))
+          .child(action("prr", "Refresh repo PR status", cx => this.refreshPRs(g, cx)))
+          .when(Boolean(pr?.url), menu => menu.child(action("open-pr", `Open PR #${pr.number}`, cx => cx.open_url(pr.url)))))));
   }
 
   refreshPRs(g, cx) {
@@ -782,23 +783,6 @@ export default class Spaces extends View {
     setShared("github-spaces.want", { repo: g.repo, at: Date.now() });
     cx.notify();
     cx.timer.after(2500, (cx) => { this.repoBusy = null; cx.notify(); });
-  }
-
-  // Only strictly behind is red; divergence may be a rebase or new remote
-  // commits, so counts alone cannot recommend rebasing or pushing.
-  fetchButton(w, g, t) {
-    const behind = g?.behind ?? 0;
-    const needs = behind > 0 && (g?.ahead ?? 0) === 0;
-    const tip = needs ? `git fetch + rebase · ${behind} behind`
-      : behind > 0 ? `diverged · ↑${g.ahead} ↓${behind} — inspect history before rebase or push`
-      : "git fetch + rebase";
-    if (this.rebasing[w.id]) return svg("mods/spaces-stacks/arrow-down.svg").size(14).flex_none().spin(900).text_color(t.accent);
-    return h_flex().id(`frb-${w.id}`).flex_none().items_center().rounded(4).cursor_pointer().gap(2)
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => { cx.stop_propagation(); this.fetchRebase(w, cx); })
-      .hover((s) => s.bg(t.hover))
-      .tooltip(tip)
-      .child(svg("mods/spaces-stacks/arrow-down.svg").size(14).flex_none().text_color(needs ? "#ef4444" : t.dim));
   }
 
   // `git rebase` follows the branch's own upstream; a refusal (dirty tree,

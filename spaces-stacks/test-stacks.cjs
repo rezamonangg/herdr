@@ -52,7 +52,7 @@ async function main() {
     const setShared = (k, v) => storage.set(k, v);
     let spaces = [];
     const { Spaces } = vm.runInNewContext(`${source}\n({ Spaces })`, {
-      View: class {}, div: () => element('div'), h_flex: () => element('row'), v_flex: () => element('col'),
+      View: class {}, Popover: { new: () => element('popover') }, div: () => element('div'), h_flex: () => element('row'), v_flex: () => element('col'),
       svg: (p) => element(p), exec, shared, setShared,
       run: (name, args) => { moves.push([name, args]); return null; },
       notify: () => null, theme: () => ({}), machines: () => [], window: () => ({ active: false }),
@@ -107,12 +107,16 @@ async function main() {
     assert.equal(by('c').continues, false, 'the last worktree ends the repo rail');
 
     // The refresh control asks for this repo, then spins until the answer lands.
-    const control = () => view.row(by('main'), t).items[0].items.find(c => c.id === 'prr-main');
+    const menu = (id) => view.row(by(id), t).items[0].items.flatMap(c => c.items).find(c => c.kind === 'popover');
+    menu('main').events.on_open_change(true, { notify() {} });
+    const control = menu('main').content.items.find(c => c.id === 'prr-main');
+    assert.ok(menu('main').content.items.some(c => c.id === 'branch-main'), 'main checkout offers branch switching');
     const busyTimers = [];
-    control().events.on_click({}, { stop_propagation() {}, notify() {}, timer: { after(ms) { busyTimers.push(ms); } } });
+    control.events.on_click({}, { stop_propagation() {}, notify() {}, timer: { after(ms) { busyTimers.push(ms); } } });
     assert.equal(storage.get('github-spaces.want')?.repo, repo, 'the refresh control asks for its own repo');
     assert.deepEqual(busyTimers, [2500], 'and marks the glyph busy on a timer');
-    assert.ok(control().items[0].kind.endsWith('/spinner.svg'), 'the glyph spins while it waits');
+    assert.ok(menu('main').trigger.items[0].kind.endsWith('/spinner.svg'), 'the glyph spins while it waits');
+    view.repoBusy = null;
     console.log('PASS refresh control asks for its repo and spins');
 
     // --- a parent row folds its subtree; the order and the rail keep every row ---
@@ -273,7 +277,7 @@ async function main() {
     let mark = view.prMark({ number: 5, state: 'OPEN', conflict: false, ci: 'fail', approved: false, attentionIds: ['x', 'y'] }, t, 'a');
     assert.ok(mark.items.at(-2).kind.endsWith('/x.svg'), 'failed checks draw the cross beside the PR number');
     assert.equal(mark.items.at(-2).text_color, '#ef4444');
-    assert.equal(mark.items.at(-1).id, 'pr-open-5', 'the PR number keeps its trailing column');
+    assert.equal(mark.items.at(-1).items[0], '#5', 'the PR number keeps its trailing column');
     assert.equal(mark.items[0].items[1].items[0], '2', 'the bubble counts attention');
     storage.set('github-spaces.comments', { a: { dismissedIds: ['x'] } });
     view.cardsView = null;
@@ -299,24 +303,23 @@ async function main() {
     const checkout = { name: 'repo', branch: 'feat/local-pprof', linked: true };
     assert.equal(view.gitTail(checkout, 1, 'feat-local-pprof', t, { id: 'y' }).items.length, 0);
     const mainTail = view.gitTail({ ...checkout, linked: false }, 0, 'feat-local-pprof', t, { id: 'y' });
-    assert.ok(mainTail.items.some(i => i.id === 'branch-y'), 'the main checkout keeps its branch switcher');
+    assert.ok(mainTail.items.some(i => i.items[0] === checkout.branch), 'the main checkout still identifies its branch');
     console.log('PASS worktree rows show a branch only when the name differs');
 
     // --- git state and the fetch arrow (the viewer owns git; no gh here) ---
     view.watch = () => {};
     const key = JSON.stringify([null, cwd]);
-    async function verify(name, ahead, behind, red) {
+    async function verify(name, ahead, behind, label) {
       await view.check(key, {});
       const g = view.git[key];
       assert.ok(g, `${name}: git state loaded`);
       assert.deepEqual([g.ahead, g.behind], [ahead, behind], name);
-      const button = view.fetchButton({ id: 'main' }, g, { dim: 'gray' });
-      assert.equal(button.items[0].text_color, red ? '#ef4444' : 'gray', name);
-      assert.equal(button.items.length, 1, `${name}: the fetch column never grows a second count`);
-      if (behind) assert.ok(view.gitTail(g, 0, 'repo', t, { id: 'main' }).items.some(i => i.items[0] === `↓${behind}`));
+      view.actionSpace = 'main';
+      const popup = view.actions({ id: 'main' }, g, null, t).items[0];
+      assert.equal(popup.trigger.items[0], label);
+      assert.ok(popup.content.items.some(i => i.id === 'frb-main'), 'fetch/rebase is an explicit menu action');
       if (ahead && behind) {
-        assert.match(button.tooltip, /diverged/);
-        assert.doesNotMatch(button.tooltip, /push after rebase/, 'divergence cannot prescribe a push');
+        assert.match(popup.content.items[0].items[0], /Diverged/);
       }
       console.log(`PASS ${name}: ahead ${ahead}, behind ${behind}`);
     }
@@ -331,25 +334,25 @@ async function main() {
     git('checkout', '-b', 'feature');
     fs.writeFileSync(path.join(cwd, 'feature.txt'), 'feature\n');
     git('add', '.'); git('commit', '-m', 'feature'); git('push', '-u', 'origin', 'feature');
-    await verify('up to date', 0, 0, false);
+    await verify('up to date', 0, 0, '⋯');
     fs.writeFileSync(path.join(cwd, 'remote.txt'), 'remote\n');
     git('add', '.'); git('commit', '-m', 'remote change'); git('push');
     git('reset', '--hard', 'HEAD~'); // Only this disposable fixture, never a user's checkout.
-    await verify('strictly behind', 0, 1, true);
+    await verify('strictly behind', 0, 1, '↓1');
     git('merge', '--ff-only', '@{upstream}');
     fs.writeFileSync(path.join(cwd, 'local.txt'), 'local\n');
     git('add', '.'); git('commit', '-m', 'unpublished change');
-    await verify('ahead only', 1, 0, false);
+    await verify('ahead only', 1, 0, '↑1');
     const upstream = git('rev-parse', '@{upstream}');
     const independent = git('commit-tree', 'HEAD^{tree}', '-p', upstream, '-m', 'independent remote commit');
     git('update-ref', 'refs/remotes/origin/feature', independent);
-    await verify('independent local and remote commits', 1, 1, false);
+    await verify('independent local and remote commits', 1, 1, '↑1 ↓1');
     git('update-ref', 'refs/remotes/origin/feature', upstream);
     git('checkout', 'main');
     fs.writeFileSync(path.join(cwd, 'base.txt'), 'updated base\n');
     git('add', '.'); git('commit', '-m', 'advance base'); git('push');
     git('checkout', 'feature'); git('rebase', 'origin/main');
-    await verify('rebased onto main, not pushed', 4, 2, false);
+    await verify('rebased onto main, not pushed', 4, 2, '↑4 ↓2');
     assert.ok(moves.every(([name]) => name === 'space.move'), 'only ordering moves are issued');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
