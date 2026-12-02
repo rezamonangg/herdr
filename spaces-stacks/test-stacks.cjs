@@ -290,6 +290,10 @@ async function main() {
     assert.ok(tail.items.some(i => i.items?.[0] === 'chore/daily-report'), 'a worktree named differently shows its branch');
     const quiet = view.gitTail({ name: 'repo', branch: 'debug-bustem', ahead: 0, behind: 0, linked: true }, 1, 'debug-bustem', t, { id: 'y' });
     assert.ok(!quiet.items.some(i => i.items?.[0] === 'debug-bustem'), 'a worktree named after its branch repeats nothing');
+    const checkout = { name: 'repo', branch: 'feat/local-pprof', linked: true };
+    assert.equal(view.gitTail(checkout, 1, 'feat-local-pprof', t, { id: 'y' }).items.length, 0);
+    const mainTail = view.gitTail({ ...checkout, linked: false }, 0, 'feat-local-pprof', t, { id: 'y' });
+    assert.ok(mainTail.items.some(i => i.id === 'branch-y'), 'the main checkout keeps its branch switcher');
     console.log('PASS worktree rows show a branch only when the name differs');
 
     // --- git state and the fetch arrow (the viewer owns git; no gh here) ---
@@ -300,8 +304,8 @@ async function main() {
       const g = view.git[key];
       assert.ok(g, `${name}: git state loaded`);
       assert.deepEqual([g.ahead, g.behind], [ahead, behind], name);
-      const button = view.fetchButton({ id: 'main' }, g, { ansi4: 'blue' });
-      assert.equal(button.items[0].text_color, red ? '#ef4444' : 'blue', name);
+      const button = view.fetchButton({ id: 'main' }, g, { muted: 'gray' });
+      assert.equal(button.items[0].text_color, red ? '#ef4444' : 'gray', name);
       assert.equal(button.items.length, red ? 2 : 1, `${name}: badge visibility`);
       if (red) assert.equal(button.items[1].items[0], String(behind));
       if (ahead && behind) {

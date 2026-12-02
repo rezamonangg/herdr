@@ -575,7 +575,7 @@ export default class Spaces extends View {
       return text === fullName || text === label;
     };
     // A worktree row is usually named after its branch; show it only when not.
-    const branch = same(raw) ? "" : raw;
+    const branch = g.linked && (same(raw) || same(raw.replace(/\//g, "-"))) ? "" : raw;
     const repo = depth > 0 || same(g.name) ? "" : g.name;
     return h_flex()
       .flex_auto()
@@ -611,7 +611,7 @@ export default class Spaces extends View {
       .h(rowHeight({ depth }))
       .flex_none()
       .justify_center()
-      .rounded(8)
+      .rounded(6)
       .when(on, (el) => el.bg(t.selected))
       .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
@@ -649,18 +649,20 @@ export default class Spaces extends View {
       .on_mouse_down("right", () => this.menu(w))
       .child(
         h_flex()
-          .gap(9)
+          .gap(5)
           .items_center()
-          .when(depth > 0, el => el.pl(22 * depth).child(this.prMark(pr, t, w.id) ?? svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
+          .when(depth > 0, el => el.pl(16 * depth).child(svg("mods/workspace-chrome/branch.svg").size(12).flex_none().text_color(t.dim)))
           .when(!(depth > 0), el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(w.name))))
-          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground).child(w.name))
+          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground)
+            .when(on, el => el.font_bold()).tooltip(w.name).child(w.name))
           // A plain space shows open PRs only; old merged ones are noise.
-          .when(!(depth > 0) && pr?.state === "OPEN", el => el.child(this.prMark(pr, t, w.id)))
-          .when(Boolean(g), el => el.child(this.fetchButton(w, g, t)))
-          .when(Boolean(root) && Boolean(g?.branch), el => el.child(this.refreshButton(w, g, t)))
           .child(g ? this.gitTail(g, depth, w.name, t, w) : div().flex_1())
+          .when(pr && (depth > 0 || pr.state === "OPEN"), el => el.child(this.prMark(pr, t, w.id)))
+          .when(Boolean(root) && Boolean(g?.branch), el => el.child(this.refreshButton(w, g, t)))
+          .when(Boolean(g), el => el.child(this.fetchButton(w, g, t)))
           .when(Boolean(kids), el => el.child(this.foldButton(w, t))),
-      );
+      )
+      .when(depth > 0, el => el.child(div().absolute().left(16 * depth).top(0).bottom(0).w(1).bg(t.dim).opacity(0.25)));
   }
 
   // The stack chevron, trailing like the machine headers so no row re-indents.
@@ -760,7 +762,8 @@ export default class Spaces extends View {
 
   // Only strictly behind is red; divergence may be a rebase or new remote
   // commits, so counts alone cannot recommend rebasing or pushing.
-  fetchButton(w, g, t) {    const behind = g?.behind ?? 0;
+  fetchButton(w, g, t) {
+    const behind = g?.behind ?? 0;
     const needs = behind > 0 && (g?.ahead ?? 0) === 0;
     const tip = needs ? `git fetch + rebase · ${behind} behind`
       : behind > 0 ? `diverged · ↑${g.ahead} ↓${behind} — inspect history before rebase or push`
@@ -771,7 +774,7 @@ export default class Spaces extends View {
       .on_click((_e, cx) => { cx.stop_propagation(); this.fetchRebase(w, cx); })
       .hover((s) => s.bg(t.hover))
       .tooltip(tip)
-      .child(svg("mods/spaces-stacks/arrow-down.svg").size(14).flex_none().text_color(needs ? "#ef4444" : t.ansi4))
+      .child(svg("mods/spaces-stacks/arrow-down.svg").size(14).flex_none().text_color(needs ? "#ef4444" : t.muted))
       .when(needs, (el) => el.child(div().id(`frb-n-${w.id}`).flex().flex_none().items_center().justify_center().h(16).min_w(16).px(5).rounded(8).bg("#ef4444").text_size(10.5).font_bold().text_color("#ffffff").child(String(behind))));
   }
 
