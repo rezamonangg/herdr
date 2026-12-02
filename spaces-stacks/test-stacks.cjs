@@ -271,9 +271,10 @@ async function main() {
     // --- marks come from the info mod, counts subtract dismissed cards ---
     view.cardsView = null; view.prsView = null;
     let mark = view.prMark({ number: 5, state: 'OPEN', conflict: false, ci: 'fail', approved: false, attentionIds: ['x', 'y'] }, t, 'a');
-    assert.ok(mark.items[0].kind.endsWith('/x.svg'), 'failed checks draw the cross');
-    assert.equal(mark.items[0].text_color, '#ef4444');
-    assert.equal(mark.items[2].items[1].items[0], '2', 'the bubble counts attention');
+    assert.ok(mark.items.at(-2).kind.endsWith('/x.svg'), 'failed checks draw the cross beside the PR number');
+    assert.equal(mark.items.at(-2).text_color, '#ef4444');
+    assert.equal(mark.items.at(-1).id, 'pr-open-5', 'the PR number keeps its trailing column');
+    assert.equal(mark.items[0].items[1].items[0], '2', 'the bubble counts attention');
     storage.set('github-spaces.comments', { a: { dismissedIds: ['x'] } });
     view.cardsView = null;
     mark = view.prMark({ number: 5, state: 'OPEN', conflict: false, ci: 'fail', approved: true, attentionIds: ['x', 'y'] }, t, 'a');
@@ -309,10 +310,10 @@ async function main() {
       const g = view.git[key];
       assert.ok(g, `${name}: git state loaded`);
       assert.deepEqual([g.ahead, g.behind], [ahead, behind], name);
-      const button = view.fetchButton({ id: 'main' }, g, { muted: 'gray' });
+      const button = view.fetchButton({ id: 'main' }, g, { dim: 'gray' });
       assert.equal(button.items[0].text_color, red ? '#ef4444' : 'gray', name);
-      assert.equal(button.items.length, red ? 2 : 1, `${name}: badge visibility`);
-      if (red) assert.equal(button.items[1].items[0], String(behind));
+      assert.equal(button.items.length, 1, `${name}: the fetch column never grows a second count`);
+      if (behind) assert.ok(view.gitTail(g, 0, 'repo', t, { id: 'main' }).items.some(i => i.items[0] === `↓${behind}`));
       if (ahead && behind) {
         assert.match(button.tooltip, /diverged/);
         assert.doesNotMatch(button.tooltip, /push after rebase/, 'divergence cannot prescribe a push');

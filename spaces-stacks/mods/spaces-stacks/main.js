@@ -605,7 +605,7 @@ export default class Spaces extends View {
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => { cx.stop_propagation(); this.openBranches(w); })
         .child(branch)))
-      .when(Boolean(branch) && g.linked, (el) => el.child(div().min_w(0).truncate().child(branch)))
+      .when(Boolean(branch) && g.linked, (el) => el.child(div().min_w(0).max_w(115).truncate().tooltip(branch).child(branch)))
       .when(g.ahead > 0, (el) => el.child(div().flex_none().text_color(t.ansi2).child(`\u2191${g.ahead}`)))
       .when(g.behind > 0, (el) => el.child(div().flex_none().text_color(t.ansi1).child(`\u2193${g.behind}`)));
   }
@@ -664,19 +664,20 @@ export default class Spaces extends View {
         h_flex()
           .gap(5)
           .items_center()
-          .when(depth > 0, el => el.pl(16 * depth + 7).child(div().size(5).rounded(3).flex_none().bg(on ? t.accent : t.muted)))
+          .when(depth > 0, el => el.pl(16 * depth + 7).child(div().size(on ? 5 : 4).rounded(3).flex_none().bg(on ? t.accent : t.dim)))
           .when(!(depth > 0), el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(w.name))))
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground)
             .when(on, el => el.font_bold()).tooltip(w.name).child(w.name))
           // A plain space shows open PRs only; old merged ones are noise.
           .child(g ? this.gitTail(g, depth, w.name, t, w) : div().flex_1())
-          .when(pr && (depth > 0 || pr.state === "OPEN"), el => el.child(this.prMark(pr, t, w.id)))
           .when(Boolean(root) && Boolean(g?.branch), el => el.child(this.refreshButton(w, g, t)))
+          .when(pr && (depth > 0 || pr.state === "OPEN"), el => el.child(this.prMark(pr, t, w.id)))
           .when(Boolean(g), el => el.child(this.fetchButton(w, g, t)))
-          .when(Boolean(kids), el => el.child(this.foldButton(w, t))),
+          .when(Boolean(kids), el => el.child(this.foldButton(w, t)))
+          .when(!kids && Boolean(g), el => el.child(div().size(16).flex_none())),
       )
       .when(depth > 0, el => {
-        const line = () => div().absolute().bg(t.dim).opacity(0.55);
+        const line = () => div().absolute().bg(t.dim).opacity(0.38);
         for (const [i, ancestor] of rails.entries()) {
           if (ancestor?.continues) el.child(line().left(17 + 16 * i).top(0).bottom(0).w(1));
         }
@@ -740,17 +741,9 @@ export default class Spaces extends View {
     const history = Math.max(0, (pr.commentsTotal ?? 0) - closed.size);
     return h_flex().id(`pr-${pr.number}`).gap(4).items_center().flex_none()
       .tooltip(`PR #${pr.number} · ${look[2]}`)
-      .child(svg(status === "conflict" ? "mods/spaces-stacks/conflict.svg" : `mods/workspace-chrome/${look[0]}.svg`)
-        .size(status === "run" ? 12 : 13).flex_none().text_color(look[1])
-        .when(status === "run", el => el.spin(900)))
       .when(pr.approved && pr.state === "OPEN", el => el.child(h_flex().id(`pr-approved-${pr.number}`).flex_none().items_center()
         .tooltip(`PR #${pr.number} · approved`)
         .child(svg("mods/spaces-stacks/approved.svg").size(13).flex_none().text_color("#38bdf8"))))
-      .child(div().id(`pr-open-${pr.number}`).text_size(10.5).text_color(t.dim).cursor_pointer()
-        .hover(s => s.text_color(t.accent)).tooltip("Open PR on GitHub")
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => { cx.stop_propagation(); if (pr.url) cx.open_url(pr.url); })
-        .child(`#${pr.number}`))
       .when(count > 0, el => el.child(h_flex().gap(2).items_center().flex_none().text_color(t.accent)
         .tooltip(`${count} human comments need attention`)
         .child(svg("mods/spaces-stacks/comment.svg").size(12).flex_none())
@@ -758,7 +751,15 @@ export default class Spaces extends View {
       .when(count === 0 && history > 0, el => el.child(h_flex().gap(2).items_center().flex_none().text_color(t.dim)
         .tooltip(`${history} human comments · none pending`)
         .child(svg("mods/spaces-stacks/comment.svg").size(12).flex_none())
-        .child(div().text_size(10).child(String(history)))));
+        .child(div().text_size(10).child(String(history)))))
+      .child(svg(status === "conflict" ? "mods/spaces-stacks/conflict.svg" : `mods/workspace-chrome/${look[0]}.svg`)
+        .size(13).flex_none().text_color(look[1])
+        .when(status === "run", el => el.spin(900)))
+      .child(div().id(`pr-open-${pr.number}`).min_w(34).text_right().text_size(10.5).text_color(t.muted).cursor_pointer()
+        .hover(s => s.text_color(t.accent)).tooltip("Open PR on GitHub")
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => { cx.stop_propagation(); if (pr.url) cx.open_url(pr.url); })
+        .child(`#${pr.number}`));
   }
 
   // Ask github-spaces to resolve every branch in this repo again. One repo at a
@@ -797,8 +798,7 @@ export default class Spaces extends View {
       .on_click((_e, cx) => { cx.stop_propagation(); this.fetchRebase(w, cx); })
       .hover((s) => s.bg(t.hover))
       .tooltip(tip)
-      .child(svg("mods/spaces-stacks/arrow-down.svg").size(14).flex_none().text_color(needs ? "#ef4444" : t.muted))
-      .when(needs, (el) => el.child(div().id(`frb-n-${w.id}`).flex().flex_none().items_center().justify_center().h(16).min_w(16).px(5).rounded(8).bg("#ef4444").text_size(10.5).font_bold().text_color("#ffffff").child(String(behind))));
+      .child(svg("mods/spaces-stacks/arrow-down.svg").size(14).flex_none().text_color(needs ? "#ef4444" : t.dim));
   }
 
   // `git rebase` follows the branch's own upstream; a refusal (dirty tree,
