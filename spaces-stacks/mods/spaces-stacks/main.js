@@ -478,7 +478,8 @@ export default class Spaces extends View {
   // The rows, under a header per machine once one isn't this computer.
   grouped(t, collapsed) {
     const rows = collapsed ? this.ordered() : this.opened(this.ordered());
-    const draw = (r) => (collapsed ? this.compact(r, t) : this.row(r, t));
+    const draw = (r, i, group) => collapsed ? this.compact(r, t)
+      : this.row(r, t, !(group[i + 1]?.depth > 0));
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
     this.activeAt = -1;
@@ -569,7 +570,7 @@ export default class Spaces extends View {
       .child(div().min_w(0).truncate().child(branch));
   }
 
-  row({ w, i, g, depth, kids }, t) {
+  row({ w, i, g, depth, kids }, t, endsGroup = true) {
     const on = w.active;
     const fromIndex = this.pressed === null ? -1 : spaces().findIndex(s => s.id === this.pressed);
     const colors = this.colorsView ?? {};
@@ -577,18 +578,19 @@ export default class Spaces extends View {
     const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
     const pr = this.prFor(g);
     const mark = pr && (g?.linked || pr.state === "OPEN");
-    const details = g && (g.linked || mark || g.ahead || g.behind);
+    const details = g && (g.linked || mark);
     const indent = depth * 14;
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
       .px(8)
-      .h(details ? 46 : 32)
+      .h(details ? 46 : 34)
       .flex_none()
       .justify_center()
-      .rounded(6)
+      .when(!depth, el => el.mt(5).rounded_t(7))
+      .when(endsGroup, el => el.rounded_b(7))
       .when(on, (el) => el.bg(t.selected))
-      .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
+      .when(!on, (el) => el.bg(depth ? t.background : t.raised).hover((s) => s.bg(t.hover)))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
       .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
         div().absolute().left(0).right(0).h(2).bg(t.accent)
@@ -631,15 +633,15 @@ export default class Spaces extends View {
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground)
             .when(on, el => el.font_bold()).tooltip(w.name).child(w.name))
           .when(Boolean(kids), el => el.child(this.foldButton(w, t)))
-          .when(g && !g.linked, el => el.child(this.branchLabel(w, g, t, fill))
+          .when(g && !g.linked, el => el.child(div().flex_1()).child(this.branchLabel(w, g, t, fill))
             .child(this.refreshButton(w, g, t)))
-          .when(g && !details, el => el.child(this.fetchButton(w, g, t))),
+          .when(g && !g.linked, el => el.child(this.fetchButton(w, g, t))),
       )
-      .when(details, el => el.child(h_flex().h(18).pl(depth ? indent + 8 : 23).gap(7).items_center()
+      .when(details, el => el.child(h_flex().h(19).pl(depth ? indent + 8 : 23).gap(6).items_center()
+        .when(g.linked, line => line.child(this.branchLabel(w, g, t, t.muted)))
         .when(mark, line => line.child(this.prMark(pr, t, w.id)))
-        .when(g.linked, line => line.child(this.branchLabel(w, g, t, fill)))
-        .child(this.fetchButton(w, g, t))
-        .when(g.linked, line => line.child(this.refreshButton(w, g, t)))))
+        .when(g.linked, line => line.child(div().flex_1()).child(this.refreshButton(w, g, t))
+          .child(this.fetchButton(w, g, t)))))
       .when(depth > 1, el => el.child(div().absolute().left(indent + 5).top(5).bottom(5).w(2).rounded(1).bg(fill).opacity(0.6)));
   }
 
@@ -693,7 +695,7 @@ export default class Spaces extends View {
     // Nothing pending but the PR has discussion: show the history dimmed. A
     // commit clears the count that needs you, not the fact that people talked.
     const history = Math.max(0, (pr.commentsTotal ?? 0) - closed.size);
-    return h_flex().id(`pr-${pr.number}`).gap(4).items_center().flex_none()
+    return h_flex().id(`pr-${pr.number}`).h(16).px(5).rounded(5).bg(t.raised).gap(4).items_center().flex_none()
       .tooltip(`PR #${pr.number} · ${look[2]}`)
       .when(pr.approved && pr.state === "OPEN", el => el.child(h_flex().id(`pr-approved-${pr.number}`).flex_none().items_center()
         .tooltip(`PR #${pr.number} · approved`)
