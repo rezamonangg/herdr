@@ -584,11 +584,12 @@ export default class Spaces extends View {
       .relative()
       .id(`space-${w.id}`)
       .px(8)
-      .h(details ? 46 : 34)
+      .h(details ? (depth ? 42 : 46) : 34)
       .flex_none()
       .justify_center()
       .when(!depth, el => el.mt(5).rounded_t(7))
-      .when(endsGroup, el => el.rounded_b(7))
+      .when(depth > 0, el => el.ml(indent).mt(3).rounded(6))
+      .when(!depth && endsGroup, el => el.rounded_b(7))
       .when(on, (el) => el.bg(t.selected))
       .when(!on, (el) => el.bg(depth ? t.background : t.raised).hover((s) => s.bg(t.hover)))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
@@ -628,7 +629,6 @@ export default class Spaces extends View {
         h_flex()
           .gap(5)
           .items_center()
-          .when(depth > 0, el => el.pl(indent + 8))
           .when(!(depth > 0), el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(w.name))))
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground)
             .when(on, el => el.font_bold()).tooltip(w.name).child(w.name))
@@ -637,12 +637,12 @@ export default class Spaces extends View {
             .child(this.refreshButton(w, g, t)))
           .when(g && !g.linked, el => el.child(this.fetchButton(w, g, t))),
       )
-      .when(details, el => el.child(h_flex().h(19).pl(depth ? indent + 8 : 23).gap(6).items_center()
+      .when(details, el => el.child(h_flex().h(19).pl(depth ? 0 : 23).gap(6).items_center()
         .when(g.linked, line => line.child(this.branchLabel(w, g, t, t.muted)))
         .when(mark, line => line.child(this.prMark(pr, t, w.id)))
         .when(g.linked, line => line.child(div().flex_1()).child(this.refreshButton(w, g, t))
           .child(this.fetchButton(w, g, t)))))
-      .when(depth > 1, el => el.child(div().absolute().left(indent + 5).top(5).bottom(5).w(2).rounded(1).bg(fill).opacity(0.6)));
+      .when(depth > 1, el => el.child(div().absolute().left(0).top(6).bottom(6).w(2).rounded(1).bg(fill).opacity(0.6)));
   }
 
   // The stack chevron folds the tree without switching spaces.
