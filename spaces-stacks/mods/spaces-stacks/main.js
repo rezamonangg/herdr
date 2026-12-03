@@ -566,7 +566,7 @@ export default class Spaces extends View {
       .when(!g.linked, el => el.cursor_pointer().hover(s => s.text_color(t.accent))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => { cx.stop_propagation(); this.openBranches(w); }))
-      .child(svg("mods/workspace-chrome/branch.svg").size(11).flex_none())
+      .when(!g.linked, el => el.child(svg("mods/workspace-chrome/branch.svg").size(11).flex_none()))
       .child(div().min_w(0).truncate().child(branch));
   }
 
@@ -588,10 +588,11 @@ export default class Spaces extends View {
       .flex_none()
       .justify_center()
       .when(!depth, el => el.mt(5).rounded_t(7))
-      .when(depth > 0, el => el.ml(indent).mt(3).rounded(6))
+      .when(depth > 0, el => el.ml(indent).mt(3).rounded(8)
+        .border_1().border_color(on ? fill : "#90a8c428"))
       .when(!depth && endsGroup, el => el.rounded_b(7))
       .when(on, (el) => el.bg(t.selected))
-      .when(!on, (el) => el.bg(depth ? t.background : t.raised).hover((s) => s.bg(t.hover)))
+      .when(!on, (el) => el.bg(depth ? "#91abc412" : t.raised).hover((s) => s.bg(t.hover)))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
       .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
         div().absolute().left(0).right(0).h(2).bg(t.accent)
@@ -642,6 +643,7 @@ export default class Spaces extends View {
         .when(mark, line => line.child(this.prMark(pr, t, w.id)))
         .when(g.linked, line => line.child(div().flex_1()).child(this.refreshButton(w, g, t))
           .child(this.fetchButton(w, g, t)))))
+      .when(depth > 0, el => el.child(div().absolute().left(8).right(8).top(0).h(1).bg("#ffffff1c")))
       .when(depth > 1, el => el.child(div().absolute().left(0).top(6).bottom(6).w(2).rounded(1).bg(fill).opacity(0.6)));
   }
 

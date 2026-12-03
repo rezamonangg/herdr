@@ -289,7 +289,8 @@ async function main() {
     for (const id of ['a', 'b']) {
       const line = view.row(stack.find(r => r.w.id === id), t).items[1];
       const branch = line.items.find(c => c.id === `branch-${id}`);
-      assert.equal(branch.items[1].items[0], stack.find(r => r.w.id === id).g.branch, 'the checkout branch is visible beneath the name');
+      assert.deepEqual(branch.items.map(child => child.items[0]), [stack.find(r => r.w.id === id).g.branch],
+        'worktree metadata starts with the branch text, without a repeated branch glyph');
     }
 
     view.watch = () => {};
