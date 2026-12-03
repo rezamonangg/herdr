@@ -414,7 +414,13 @@ export default class Spaces extends View {
     for (const r of list) if (!parent.get(r)) visit(r, 0);
     for (const r of list) if (!seen.has(r)) visit(r, 0);
     // Depth-first order nests, so a row has children when the next one is deeper.
-    for (let i = 0; i < out.length; i++) out[i].kids = (out[i + 1]?.depth ?? -1) > out[i].depth;
+    // Its subtree size comes with that: the fold chevron shows what it hides.
+    for (let i = 0; i < out.length; i++) {
+      let sub = 0;
+      while (i + sub + 1 < out.length && out[i + sub + 1].depth > out[i].depth) sub++;
+      out[i].kids = sub > 0;
+      out[i].sub = sub;
+    }
     // Simulate the batch so later indexes include earlier moves. An attempted
     // write can lose a sync conflict: allow the echo to settle before retrying.
     const order = sp.map(w => w.id);
@@ -570,7 +576,7 @@ export default class Spaces extends View {
       .child(div().min_w(0).truncate().child(branch));
   }
 
-  row({ w, i, g, depth, kids }, t, endsGroup = true) {
+  row({ w, i, g, depth, kids, sub }, t, endsGroup = true) {
     const on = w.active;
     const fromIndex = this.pressed === null ? -1 : spaces().findIndex(s => s.id === this.pressed);
     const colors = this.colorsView ?? {};
@@ -633,7 +639,12 @@ export default class Spaces extends View {
           .when(!(depth > 0), el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(w.name))))
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground)
             .when(on, el => el.font_bold()).tooltip(w.name).child(w.name))
-          .when(Boolean(kids), el => el.child(this.foldButton(w, t)))
+          // Folded, the row still says how many worktrees it is hiding: a
+          // worktree mark and the count, in the space's own color.
+          .when(Boolean(kids) && this.foldedSpaces?.has(w.id), el => el.child(h_flex().id(`sub-${w.id}`).flex_none().gap(3).px(4).rounded(7).items_center().bg(t.raised)
+            .child(svg("mods/workspace-chrome/branch.svg").size(10).flex_none().text_color(fill))
+            .child(div().text_size(10).font_bold().text_color(fill).child(String(sub)))))
+          .when(Boolean(kids), el => el.child(this.foldButton(w, t, sub)))
           .when(g && !g.linked, el => el.child(div().flex_1()).child(this.branchLabel(w, g, t, fill))
             .child(this.refreshButton(w, g, t)))
           .when(g && !g.linked, el => el.child(this.fetchButton(w, g, t))),
@@ -649,13 +660,14 @@ export default class Spaces extends View {
 
   // The stack chevron folds the tree without switching spaces.
   // Its mouse-down is stopped, or the row would start a drag or select instead.
-  foldButton(w, t) {
+  // The count of hidden rows rides beside the name, where the eye already is.
+  foldButton(w, t, sub) {
     const folded = this.foldedSpaces?.has(w.id);
     return h_flex().id(`fold-${w.id}`).flex_none().items_center().justify_center().size(16).rounded(4).cursor_pointer()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { cx.stop_propagation(); this.toggleFold(w.id, cx); })
       .hover(s => s.bg(t.hover))
-      .tooltip(folded ? "Show stacked worktrees" : "Hide stacked worktrees")
+      .tooltip(folded ? `Show ${sub} stacked worktree${sub === 1 ? "" : "s"}` : "Hide stacked worktrees")
       .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none().text_color(t.dim));
   }
 
