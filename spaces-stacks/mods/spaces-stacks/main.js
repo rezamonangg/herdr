@@ -31,7 +31,6 @@ function place(s, ps) {
   const tabs = new Set((s.tabs ?? []).map((c) => c.id));
   return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
 }
-const rowHeight = ({ depth }) => (depth > 0 ? 28 : 30);
 const RAIL_CELL = 32;
 // A space's name and its git tail never shrink below this, so a short one ("api")
 // stays readable instead of turning into an ellipsis next to a long branch.
@@ -415,7 +414,13 @@ export default class Spaces extends View {
     for (const r of list) if (!parent.get(r)) visit(r, 0);
     for (const r of list) if (!seen.has(r)) visit(r, 0);
     // Depth-first order nests, so a row has children when the next one is deeper.
-    for (let i = 0; i < out.length; i++) out[i].kids = (out[i + 1]?.depth ?? -1) > out[i].depth;
+    // Its subtree size comes with that: the fold chevron shows what it hides.
+    for (let i = 0; i < out.length; i++) {
+      let sub = 0;
+      while (i + sub + 1 < out.length && out[i + sub + 1].depth > out[i].depth) sub++;
+      out[i].kids = sub > 0;
+      out[i].sub = sub;
+    }
     // Simulate the batch so later indexes include earlier moves. An attempted
     // write can lose a sync conflict: allow the echo to settle before retrying.
     const order = sp.map(w => w.id);
@@ -479,7 +484,8 @@ export default class Spaces extends View {
   // The rows, under a header per machine once one isn't this computer.
   grouped(t, collapsed) {
     const rows = collapsed ? this.ordered() : this.opened(this.ordered());
-    const draw = (r) => (collapsed ? this.compact(r, t) : this.row(r, t));
+    const draw = (r, i, group) => collapsed ? this.compact(r, t)
+      : this.row(r, t, !(group[i + 1]?.depth > 0));
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
     this.activeAt = -1;
@@ -559,61 +565,40 @@ export default class Spaces extends View {
     });
   }
 
-  // Only what's unusual, after the name: "herdr \u00b7 spike \u21912 \u21931". The repo
-  // goes when the name already says it (a worktree is named after its branch),
-  // and a worktree row never repeats its branch: it is its name. A main row shows
-  // its branch anyway (main/master included), and clicking it switches branch.
-  // When the row is full, it and the name both start from their text's width and
-  // give way in proportion.
-  gitTail(g, depth, name, t, w) {
-    const raw = g.branch ?? "detached";
-    const fullName = name.toLowerCase();
-    const emoji = EMOJI.exec(name)?.[0];
-    const label = emoji ? name.slice(emoji.length).trim().toLowerCase() : fullName;
-    const same = (a) => {
-      const text = a.toLowerCase();
-      return text === fullName || text === label;
-    };
-    // A worktree row is usually named after its branch; show it only when not.
-    const branch = same(raw) ? "" : raw;
-    const repo = depth > 0 || same(g.name) ? "" : g.name;
-    return h_flex()
-      .flex_auto()
-      .min_w(repo || branch ? SIDE_MIN : 0)
-      .gap(5)
-      .justify_end()
-      .items_center()
-      .text_size(11.5)
-      .text_color(t.dim)
-      .when(Boolean(repo), (el) => el.child(div().min_w(0).truncate().child(repo)))
-      .when(Boolean(repo && branch), (el) => el.child(div().flex_none().child("\u00b7")))
-      .when(Boolean(branch) && !g.linked, (el) => el.child(div().id(`branch-${w.id}`).min_w(0).truncate().cursor_pointer().hover(s => s.text_color(t.foreground))
-        .tooltip("Switch branch")
+  branchLabel(w, g, t, tint) {
+    const branch = g.branch || "(detached)";
+    return h_flex().id(`branch-${w.id}`).min_w(0).gap(4).items_center().text_size(11)
+      .text_color(tint).tooltip(g.linked ? branch : `Switch checkout branch · ${branch}`)
+      .when(!g.linked, el => el.cursor_pointer().hover(s => s.text_color(t.accent))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => { cx.stop_propagation(); this.openBranches(w); })
-        .child(branch)))
-      .when(Boolean(branch) && g.linked, (el) => el.child(div().min_w(0).truncate().child(branch)))
-      .when(g.ahead > 0, (el) => el.child(div().flex_none().text_color(t.ansi2).child(`\u2191${g.ahead}`)))
-      .when(g.behind > 0, (el) => el.child(div().flex_none().text_color(t.ansi1).child(`\u2193${g.behind}`)));
+        .on_click((_e, cx) => { cx.stop_propagation(); this.openBranches(w); }))
+      .when(!g.linked, el => el.child(svg("mods/workspace-chrome/branch.svg").size(11).flex_none()))
+      .child(div().min_w(0).truncate().child(branch));
   }
 
-  row({ w, i, g, depth, root, kids }, t) {
+  row({ w, i, g, depth, kids, sub }, t, endsGroup = true) {
     const on = w.active;
     const fromIndex = this.pressed === null ? -1 : spaces().findIndex(s => s.id === this.pressed);
     const colors = this.colorsView ?? {};
     const color = colors[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
     const pr = this.prFor(g);
+    const mark = pr && (g?.linked || pr.state === "OPEN");
+    const details = g && (g.linked || mark);
+    const indent = depth * 14;
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
       .px(8)
-      .h(rowHeight({ depth }))
+      .h(details ? (depth ? 42 : 46) : 34)
       .flex_none()
       .justify_center()
-      .rounded(8)
+      .when(!depth, el => el.mt(5).rounded_t(7))
+      .when(depth > 0, el => el.ml(indent).mt(3).rounded(8)
+        .border_1().border_color(on ? fill : "#90a8c428"))
+      .when(!depth && endsGroup, el => el.rounded_b(7))
       .when(on, (el) => el.bg(t.selected))
-      .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
+      .when(!on, (el) => el.bg(depth ? "#91abc412" : t.raised).hover((s) => s.bg(t.hover)))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
       .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
         div().absolute().left(0).right(0).h(2).bg(t.accent)
@@ -642,36 +627,49 @@ export default class Spaces extends View {
           if (index !== -1) run("space.move", { id: from, index: index + 1 });
         } else if (from === w.id) {
           run("space.select", { id: w.id });
-          if (kids) this.toggleFold(w.id, cx);
         }
         cx.notify();
       })
       .on_mouse_down("right", () => this.menu(w))
       .child(
         h_flex()
-          .gap(9)
+          .gap(5)
           .items_center()
-          .when(depth > 0, el => el.pl(22 * depth).child(this.prMark(pr, t, w.id) ?? svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
           .when(!(depth > 0), el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(w.name))))
-          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground).child(w.name))
-          // A plain space shows open PRs only; old merged ones are noise.
-          .when(!(depth > 0) && pr?.state === "OPEN", el => el.child(this.prMark(pr, t, w.id)))
-          .when(Boolean(g), el => el.child(this.fetchButton(w, g, t)))
-          .when(Boolean(root) && Boolean(g?.branch), el => el.child(this.refreshButton(w, g, t)))
-          .child(g ? this.gitTail(g, depth, w.name, t, w) : div().flex_1())
-          .when(Boolean(kids), el => el.child(this.foldButton(w, t))),
-      );
+          // Folding belongs to the name only; the rest of the row selects,
+          // drags and opens its menu without touching the subtree.
+          .child(div().id(`name-${w.id}`).flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground)
+            .when(on, el => el.font_bold()).tooltip(w.name).child(w.name)
+            .when(Boolean(kids), el => el.on_click((_e, cx) => { cx.stop_propagation(); this.toggleFold(w.id, cx); })))
+          // Folded, the row still says how many worktrees it is hiding: a
+          // worktree mark and the count, in the space's own color.
+          .when(Boolean(kids) && this.foldedSpaces?.has(w.id), el => el.child(h_flex().id(`sub-${w.id}`).flex_none().gap(3).px(4).rounded(7).items_center().bg(t.raised)
+            .child(svg("mods/workspace-chrome/branch.svg").size(10).flex_none().text_color(fill))
+            .child(div().text_size(10).font_bold().text_color(fill).child(String(sub)))))
+          .when(Boolean(kids), el => el.child(this.foldButton(w, t, sub)))
+          .when(g && !g.linked, el => el.child(div().flex_1()).child(this.branchLabel(w, g, t, fill))
+            .child(this.refreshButton(w, g, t)))
+          .when(g && !g.linked, el => el.child(this.fetchButton(w, g, t))),
+      )
+      .when(details, el => el.child(h_flex().h(19).pl(depth ? 0 : 23).gap(6).items_center()
+        .when(g.linked, line => line.child(this.branchLabel(w, g, t, t.muted)))
+        .when(mark, line => line.child(this.prMark(pr, t, w.id)))
+        .when(g.linked, line => line.child(div().flex_1()).child(this.refreshButton(w, g, t))
+          .child(this.fetchButton(w, g, t)))))
+      .when(depth > 0, el => el.child(div().absolute().left(8).right(8).top(0).h(1).bg("#ffffff1c")))
+      .when(depth > 1, el => el.child(div().absolute().left(0).top(6).bottom(6).w(2).rounded(1).bg(fill).opacity(0.6)));
   }
 
-  // The stack chevron, trailing like the machine headers so no row re-indents.
+  // The stack chevron folds the tree without switching spaces.
   // Its mouse-down is stopped, or the row would start a drag or select instead.
-  foldButton(w, t) {
+  // The count of hidden rows rides beside the name, where the eye already is.
+  foldButton(w, t, sub) {
     const folded = this.foldedSpaces?.has(w.id);
     return h_flex().id(`fold-${w.id}`).flex_none().items_center().justify_center().size(16).rounded(4).cursor_pointer()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { cx.stop_propagation(); this.toggleFold(w.id, cx); })
       .hover(s => s.bg(t.hover))
-      .tooltip(folded ? "Show stacked worktrees" : "Hide stacked worktrees")
+      .tooltip(folded ? `Show ${sub} stacked worktree${sub === 1 ? "" : "s"}` : "Hide stacked worktrees")
       .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none().text_color(t.dim));
   }
 
@@ -713,19 +711,11 @@ export default class Spaces extends View {
     // Nothing pending but the PR has discussion: show the history dimmed. A
     // commit clears the count that needs you, not the fact that people talked.
     const history = Math.max(0, (pr.commentsTotal ?? 0) - closed.size);
-    return h_flex().id(`pr-${pr.number}`).gap(4).items_center().flex_none()
+    return h_flex().id(`pr-${pr.number}`).h(16).px(5).rounded(5).bg(t.raised).gap(4).items_center().flex_none()
       .tooltip(`PR #${pr.number} · ${look[2]}`)
-      .child(svg(status === "conflict" ? "mods/spaces-stacks/conflict.svg" : `mods/workspace-chrome/${look[0]}.svg`)
-        .size(status === "run" ? 12 : 13).flex_none().text_color(look[1])
-        .when(status === "run", el => el.spin(900)))
       .when(pr.approved && pr.state === "OPEN", el => el.child(h_flex().id(`pr-approved-${pr.number}`).flex_none().items_center()
         .tooltip(`PR #${pr.number} · approved`)
         .child(svg("mods/spaces-stacks/approved.svg").size(13).flex_none().text_color("#38bdf8"))))
-      .child(div().id(`pr-open-${pr.number}`).text_size(10.5).text_color(t.dim).cursor_pointer()
-        .hover(s => s.text_color(t.accent)).tooltip("Open PR on GitHub")
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => { cx.stop_propagation(); if (pr.url) cx.open_url(pr.url); })
-        .child(`#${pr.number}`))
       .when(count > 0, el => el.child(h_flex().gap(2).items_center().flex_none().text_color(t.accent)
         .tooltip(`${count} human comments need attention`)
         .child(svg("mods/spaces-stacks/comment.svg").size(12).flex_none())
@@ -733,22 +723,35 @@ export default class Spaces extends View {
       .when(count === 0 && history > 0, el => el.child(h_flex().gap(2).items_center().flex_none().text_color(t.dim)
         .tooltip(`${history} human comments · none pending`)
         .child(svg("mods/spaces-stacks/comment.svg").size(12).flex_none())
-        .child(div().text_size(10).child(String(history)))));
+        .child(div().text_size(10).child(String(history)))))
+      .child(svg(status === "conflict" ? "mods/spaces-stacks/conflict.svg" : `mods/workspace-chrome/${look[0]}.svg`)
+        .size(13).flex_none().text_color(look[1])
+        .when(status === "run", el => el.spin(900)))
+      .child(div().id(`pr-open-${pr.number}`).text_size(11).text_color(t.foreground).cursor_pointer()
+        .hover(s => s.text_color(t.accent)).tooltip("Open PR on GitHub")
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => { cx.stop_propagation(); if (pr.url) cx.open_url(pr.url); })
+        .child(`#${pr.number}`));
   }
 
-  // Ask github-spaces to resolve every branch in this repo again. One repo at a
-  // time, on demand; there is no global refresh. The glyph spins for a moment
-  // because the answer is not local: the marks themselves move when it lands.
   refreshButton(w, g, t) {
-    const busy = this.repoBusy?.repo === g.repo && Date.now() - this.repoBusy.at < 2500;
-    return h_flex().id(`prr-${w.id}`).flex_none().items_center().justify_center().size(16).rounded(4).cursor_pointer()
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+    const busy = this.repoBusy?.repo === g.repo;
+    return h_flex().id(`prr-${w.id}`).size(18).flex_none().items_center().justify_center().rounded(4)
+      .cursor_pointer().text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
+      .tooltip("Refresh repo PR status").on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { cx.stop_propagation(); this.refreshPRs(g, cx); })
-      .hover(s => s.bg(t.hover))
-      .tooltip("Refresh this repo's PR status")
-      .child(busy
-        ? svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.accent).spin(900)
-        : div().text_size(13).text_color(t.muted).child("\u21bb"));
+      .child(busy ? svg("mods/workspace-chrome/spinner.svg").size(12).spin(900) : "↻");
+  }
+
+  fetchButton(w, g, t) {
+    const delta = [g.ahead > 0 && `↑${g.ahead}`, g.behind > 0 && `↓${g.behind}`].filter(Boolean).join(" ");
+    const hint = g.ahead && g.behind ? `Diverged · ${g.ahead} ahead, ${g.behind} behind. ` : "";
+    return h_flex().id(`fetch-${w.id}`).h(18).flex_none().gap(3).px(3).items_center().rounded(4)
+      .cursor_pointer().text_color(delta ? t.muted : t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
+      .tooltip(`${hint}Fetch and rebase onto upstream`).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { cx.stop_propagation(); this.fetchRebase(w, cx); })
+      .child(svg("mods/spaces-stacks/arrow-down.svg").size(12).when(this.rebasing[w.id], icon => icon.spin(900)))
+      .when(Boolean(delta), el => el.child(div().text_size(10.5).child(delta)));
   }
 
   refreshPRs(g, cx) {
@@ -756,23 +759,6 @@ export default class Spaces extends View {
     setShared("github-spaces.want", { repo: g.repo, at: Date.now() });
     cx.notify();
     cx.timer.after(2500, (cx) => { this.repoBusy = null; cx.notify(); });
-  }
-
-  // Only strictly behind is red; divergence may be a rebase or new remote
-  // commits, so counts alone cannot recommend rebasing or pushing.
-  fetchButton(w, g, t) {    const behind = g?.behind ?? 0;
-    const needs = behind > 0 && (g?.ahead ?? 0) === 0;
-    const tip = needs ? `git fetch + rebase · ${behind} behind`
-      : behind > 0 ? `diverged · ↑${g.ahead} ↓${behind} — inspect history before rebase or push`
-      : "git fetch + rebase";
-    if (this.rebasing[w.id]) return svg("mods/spaces-stacks/arrow-down.svg").size(14).flex_none().spin(900).text_color(t.accent);
-    return h_flex().id(`frb-${w.id}`).flex_none().items_center().rounded(4).cursor_pointer().gap(2)
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => { cx.stop_propagation(); this.fetchRebase(w, cx); })
-      .hover((s) => s.bg(t.hover))
-      .tooltip(tip)
-      .child(svg("mods/spaces-stacks/arrow-down.svg").size(14).flex_none().text_color(needs ? "#ef4444" : t.ansi4))
-      .when(needs, (el) => el.child(div().id(`frb-n-${w.id}`).flex().flex_none().items_center().justify_center().h(16).min_w(16).px(5).rounded(8).bg("#ef4444").text_size(10.5).font_bold().text_color("#ffffff").child(String(behind))));
   }
 
   // `git rebase` follows the branch's own upstream; a refusal (dirty tree,
@@ -850,9 +836,16 @@ export default class Spaces extends View {
     });
   }
 
+  // Exact name first, then prefixes, then other substring matches: typing
+  // "main" must not put "chore/main-..." above the branch called main.
   rows() {
     const q = (this.input?.value() ?? "").toLowerCase();
-    return (this.branches ?? []).filter(b => !q || b.name.toLowerCase().includes(q));
+    if (!q) return this.branches ?? [];
+    const rank = (b) => {
+      const name = b.name.toLowerCase();
+      return name === q ? 0 : name.startsWith(q) ? 1 : 2;
+    };
+    return (this.branches ?? []).filter(b => b.name.toLowerCase().includes(q)).sort((a, b) => rank(a) - rank(b));
   }
 
   // The space already showing that branch, if any: jumping there is what

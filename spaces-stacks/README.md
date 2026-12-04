@@ -64,15 +64,15 @@ GitHub Spaces        main  ↓2
 - No PR on the branch, or a base branch with no space here → direct child of the main checkout.
 - A repo with no main checkout space roots the tree at each worktree whose parent is not among the spaces; a worktree whose base is another worktree here still nests under it.
 - Two PRs retargeted at each other cannot loop: each space appears once.
-- Clicking a row with worktrees under it selects that space and folds or unfolds its subtree; its trailing chevron does the same without switching. Leaf rows only select. Folds are remembered per space and survive reloads.
+- Clicking a space's **name** selects that space and folds or unfolds its subtree; clicking anywhere else on the row only selects, drags or opens its menu. The chevron folds without switching. Folded, the chevron carries how many worktrees it hides. Folds are remembered per space and survive reloads.
 - A folded row keeps its line; its hidden worktrees are still reordered, polled and counted as usual. The compact rail ignores folds and lists every space.
 - Hover a mark for its PR number and status.
 
-Nesting is as fresh as the last poll (two minutes, or the repo row's **↻** control). A retargeted PR moves one cycle later.
+Nesting is as fresh as the last poll (two minutes, or the ↻ refresh control). A retargeted PR moves one cycle later.
 
 ## Branch switcher
 
-A main checkout's row shows its branch name, including `main`/`master`, and it is clickable. The popup lists local branches:
+A main checkout's row shows its branch name, including `main`/`master`. Click the branch name to list local branches:
 
 | Pick | What happens |
 | --- | --- |
@@ -83,15 +83,15 @@ A main checkout's row shows its branch name, including `main`/`master`, and it i
 
 Errors show git's own words. Nothing is forced, stashed or discarded. Local branches only: this mod does not create tracking branches from remotes.
 
-A nested row shows its branch too when its name is not that branch (`daily proxy usage reporter` on `chore/daily-report`). A worktree named exactly after its branch repeats nothing. Only main rows offer the switcher.
+Every worktree shows its branch underneath the name, with or without a PR. Only main rows offer the switcher.
 
 ## Other controls
 
 Kept from the shipped sidebar: selection, drag-to-reorder, right-click menu, machine groups with reconnect and login notes, the compact rail, scroll-to-active, and automatic reordering to match the tree.
 
-The download-arrow button beside each repo's name runs `git fetch` then `git rebase` against the branch's configured upstream, and is red with a count while strictly behind. It never pushes, resolves conflicts or aborts.
+The fetch icon carries the ahead/behind counts (`↑45 ↓18`). Clicking it runs `git fetch` then `git rebase` against the branch's configured upstream. It never pushes, resolves conflicts or aborts.
 
-The **↻** button on a repo's top row asks GitHub for every branch in that repository again — all its worktrees, marks and counts — not just the branch you clicked. It spins until the answer lands, and a toast says how many marks moved (or that nothing had changed). There is no global refresh key. A paused budget answers with a toast instead.
+The ↻ icon refreshes PR status for the entire repository. Click a PR number in the worktree’s detail line to open it on GitHub.
 
 ## Limits
 
@@ -100,7 +100,7 @@ The **↻** button on a repo's top row asks GitHub for every branch in that repo
 - **A parent row toggles on every click.** Switching to a repo or worktree that has a stack folds or unfolds it too; the chevron folds without switching.
 - **A folded stack hides its rows.** If the active space is inside it, the space stays selected but its row is out of view until you unfold; nothing scrolls to it.
 - **Branch counts** are Git's, against the last fetched upstream — not the PR's base branch.
-- **A space named exactly after its branch** hides the branch label, so it offers no switcher there.
+- **Linked worktrees** do not offer the branch switcher; click the main checkout’s branch name.
 
 This is trusted code: it runs `git rev-parse`, `git rev-list`, `git fetch`/`rebase` and `git switch` on your checkouts. Status changes alone never fetch, rebase, switch or delete anything.
 

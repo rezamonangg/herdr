@@ -59,6 +59,19 @@ async function main() {
     view.git = {};
     view.pr = {}; view.act = {}; view.prNum = {}; view.retry = {}; view.tries = {};
     view.ghDead = {}; view.authTold = new Set(); view.holdUntil = 0;
+    // Adding one checkout should only schedule a GitHub lookup for that checkout.
+    const watcher = Object.create(view);
+    const requested = [];
+    watcher.pollGroup = group => requested.push(...group.jobs.map(job => job.key));
+    watcher.asking = new Set();
+    const loaded = { a: { repo: 'one', branch: 'a' }, b: { repo: 'two', branch: 'b' } };
+    storage.set('spaces.git', loaded);
+    watcher.sync({});
+    requested.length = 0;
+    storage.set('spaces.git', { ...loaded, c: { repo: 'three', branch: 'c' } });
+    watcher.sync({});
+    assert.deepEqual(requested, ['c'], 'already-loaded checkouts need no repeat lookup');
+    storage.clear();
     // Conflict, state and CI precedence, as data: the mark is drawn by the
     // sidebar mod, which reads exactly these fields.
     for (const [name, state, mergeable, ci, conflict, expectedCi] of [

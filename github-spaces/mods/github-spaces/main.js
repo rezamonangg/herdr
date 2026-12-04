@@ -146,9 +146,11 @@ export default class GitHubInfo extends View {
     // enough that a branch change is answered in seconds, not minutes.
     cx.timer.every(15000, (cx) => this.sync(cx));
     cx.timer.every(120000, (cx) => this.pollPRs(cx));
-    cx.timer.every(1000, () => this.publish()); // answers suppressed by the write gap land here
     // The sidebar's refresh control per repo: shared "github-spaces.want".
-    cx.timer.every(1000, (cx) => this.checkWant(cx));
+    cx.timer.every(1000, (cx) => {
+      if (this.publishPending) this.publish();
+      this.checkWant(cx);
+    });
   }
 
   // The sidebar's checkouts, as of its last look. A changed set (new space, a cd,
@@ -162,8 +164,10 @@ export default class GitHubInfo extends View {
     for (const [key, entry] of Object.entries(map)) if (entry?.branch) next[key] = entry;
     // A key is a checkout, not a branch: when the branch moved under it (the
     // sidebar's picker does exactly that), the old answer is not about this one.
+    const changed = new Set();
     for (const [key, entry] of Object.entries(next)) {
       const was = this.git[key];
+      if (JSON.stringify(was) !== JSON.stringify(entry)) changed.add(key);
       if (was && (was.branch !== entry.branch || was.repo !== entry.repo)) this.moved(key);
     }
     for (const key of Object.keys(this.git)) {
@@ -178,7 +182,7 @@ export default class GitHubInfo extends View {
       if (known && !this.prNum[key]) this.prNum[key] = known;
     }
     this.publish();
-    this.pollPRs(cx, () => true);
+    if (changed.size) this.pollPRs(cx, key => changed.has(key));
   }
 
   // Another branch on the same checkout: what was known about the old one is
@@ -627,6 +631,7 @@ export default class GitHubInfo extends View {
   // blanks the marks; a confirmed no-PR drops its entry. Written only when it
   // changed, since a write re-renders every mod, this one included.
   publish() {
+    this.publishPending = false;
     if (!Object.keys(this.git).length) return; // nothing known yet: keep what is published
     const prev = this.lastPrs ??= (shared("github-spaces.prs") ?? {});
     const map = {};
@@ -649,7 +654,10 @@ export default class GitHubInfo extends View {
     // Every write re-renders every mounted mod; a burst of answers must not
     // become a burst of renders. The 1s timer publishes what this skips.
     const now = Date.now();
-    if (now - this.wroteAt < 750) return;
+    if (now - this.wroteAt < 750) {
+      this.publishPending = true;
+      return;
+    }
     this.wroteAt = now;
     this.published = json;
     setShared("github-spaces.prs", sorted);

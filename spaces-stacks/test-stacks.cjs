@@ -100,14 +100,14 @@ async function main() {
       'a worktree nests under the worktree its PR targets, depth-first');
     assert.deepEqual([...rows.filter(r => r.root).map(r => r.w.id)], ['main'], 'one repo, one refresh control');
     console.log('PASS stack depth follows the PR base branch');
-
-    // The refresh control asks for this repo, then spins until the answer lands.
-    const control = () => view.row(by('main'), t).items[0].items.find(c => c.id === 'prr-main');
+    const stack = rows;
+    const control = view.row(by('main'), t).items[0].items.find(c => c.id === 'prr-main');
     const busyTimers = [];
-    control().events.on_click({}, { stop_propagation() {}, notify() {}, timer: { after(ms) { busyTimers.push(ms); } } });
+    control.events.on_click({}, { stop_propagation() {}, notify() {}, timer: { after(ms) { busyTimers.push(ms); } } });
     assert.equal(storage.get('github-spaces.want')?.repo, repo, 'the refresh control asks for its own repo');
     assert.deepEqual(busyTimers, [2500], 'and marks the glyph busy on a timer');
-    assert.ok(control().items[0].kind.endsWith('/spinner.svg'), 'the glyph spins while it waits');
+    assert.ok(view.refreshButton(by('main').w, by('main').g, t).items[0].kind.endsWith('/spinner.svg'), 'the glyph spins while it waits');
+    view.repoBusy = null;
     console.log('PASS refresh control asks for its repo and spins');
 
     // --- a parent row folds its subtree; the order and the rail keep every row ---
@@ -126,21 +126,49 @@ async function main() {
     const parentRow = view.row(by('main'), t);
     const leafRow = view.row(by('b'), t);
     const chevron = (row) => row.items[0].items.find(c => c.id === 'fold-main');
+    const subBadge = (row) => row.items[0].items.find(c => c.id === 'sub-main');
     assert.ok(chevron(parentRow), 'a parent row carries the fold chevron');
+    assert.equal(chevron(parentRow).tooltip, 'Hide stacked worktrees', 'open, it only offers to hide');
+    assert.ok(!subBadge(parentRow), 'open, the row carries no count');
     assert.ok(!leafRow.items[0].items.some(c => c.id?.startsWith?.('fold-')), 'a leaf row has none');
     const before = moves.length;
     chevron(parentRow).events.on_click({}, { stop_propagation() {}, notify() {} });
     assert.deepEqual([...view.foldedSpaces], ['main'], 'the chevron folds the subtree');
     assert.equal(saved.get('spaces-stacks.folded'), '["main"]', 'the fold is remembered');
     assert.deepEqual([...moves.slice(before)], [], 'folding neither selects nor moves a space');
-    // The row itself does both: select it and fold its subtree.
+    const foldedRow = view.row(by('main'), t);
+    assert.ok(subBadge(foldedRow).items[0].kind.endsWith('/branch.svg'), 'the count carries a worktree mark');
+    assert.equal(subBadge(foldedRow).items[1].items[0], '3', 'folded, the name carries the rows it hides');
+    assert.equal(chevron(foldedRow).tooltip, 'Show 3 stacked worktrees', 'and offers to show them');
+    const nameAt = foldedRow.items[0].items.findIndex(c => c.items?.[0] === 'repo');
+    assert.equal(foldedRow.items[0].items[nameAt + 1].id, 'sub-main', 'the count sits right of the space name');
+    const colored = { ...t, ansi4: 'blue' };
+    view.colorsView = { main: 'ansi4' };
+    const tintedRow = view.row(by('main'), colored);
+    const avatarFill = tintedRow.items[0].items[0].bg;
+    const tinted = subBadge(tintedRow);
+    assert.ok(avatarFill && avatarFill !== 'dim', 'the space has a color');
+    assert.equal(tinted.items[1].text_color, avatarFill, 'the count wears the space\'s own color');
+    assert.equal(tinted.items[0].text_color, avatarFill, 'and so does its worktree mark');
+    view.colorsView = {};
+    view.foldedSpaces = new Set(['a']);
+    const nested = (row) => row.items[0].items.find(c => c.id === 'fold-a');
+    const nestedRow = view.row(by('a'), t);
+    assert.equal(nestedRow.items[0].items.find(c => c.id === 'sub-a').items[1].items[0], '1', 'a nested fold counts only its own rows');
+    assert.equal(nested(nestedRow).tooltip, 'Show 1 stacked worktree', 'one row reads singular');
+    view.foldedSpaces = new Set();
+    // The row selects; only the name folds its subtree.
     view.foldedSpaces = new Set();
     view.pressed = 'main'; view.over = 'main';
     const clickCx = { stop_propagation() {}, notify() {} };
     const rowMark = moves.length;
-    view.row(by('main'), t).events.on_mouse_up({}, clickCx);
-    assert.deepEqual([...view.foldedSpaces], ['main'], 'a click on the parent row folds the subtree');
+    const mainRow = view.row(by('main'), t);
+    mainRow.events.on_mouse_up({}, clickCx);
+    assert.deepEqual([...view.foldedSpaces], [], 'a click elsewhere on the row leaves the subtree alone');
     assert.deepEqual([...moves.slice(rowMark).map(([name]) => name)], ['space.select'], 'and it still selects the space');
+    const nameEl = mainRow.items[0].items.find(c => c.id === 'name-main');
+    nameEl.events.on_click({}, clickCx);
+    assert.deepEqual([...view.foldedSpaces], ['main'], 'a click on the space name folds the subtree');
     view.pressed = 'b'; view.over = 'b';
     const leafMark = moves.length;
     view.row(by('b'), t).events.on_mouse_up({}, clickCx);
@@ -266,9 +294,10 @@ async function main() {
     // --- marks come from the info mod, counts subtract dismissed cards ---
     view.cardsView = null; view.prsView = null;
     let mark = view.prMark({ number: 5, state: 'OPEN', conflict: false, ci: 'fail', approved: false, attentionIds: ['x', 'y'] }, t, 'a');
-    assert.ok(mark.items[0].kind.endsWith('/x.svg'), 'failed checks draw the cross');
-    assert.equal(mark.items[0].text_color, '#ef4444');
-    assert.equal(mark.items[2].items[1].items[0], '2', 'the bubble counts attention');
+    assert.ok(mark.items.at(-2).kind.endsWith('/x.svg'), 'failed checks draw the cross beside the PR number');
+    assert.equal(mark.items.at(-2).text_color, '#ef4444');
+    assert.equal(mark.items.at(-1).items[0], '#5', 'the PR number keeps its trailing column');
+    assert.equal(mark.items[0].items[1].items[0], '2', 'the bubble counts attention');
     storage.set('github-spaces.comments', { a: { dismissedIds: ['x'] } });
     view.cardsView = null;
     mark = view.prMark({ number: 5, state: 'OPEN', conflict: false, ci: 'fail', approved: true, attentionIds: ['x', 'y'] }, t, 'a');
@@ -285,29 +314,30 @@ async function main() {
     assert.ok(mergedMark.items[0].kind.endsWith('/circle-check.svg'), 'merged beats conflict');
     console.log('PASS marks render from published PR data');
 
-    // A worktree named by task rather than by branch still shows its branch.
-    const tail = view.gitTail({ name: 'repo', branch: 'chore/daily-report', ahead: 1, behind: 0, linked: true }, 1, 'daily proxy usage reporter', t, { id: 'x' });
-    assert.ok(tail.items.some(i => i.items?.[0] === 'chore/daily-report'), 'a worktree named differently shows its branch');
-    const quiet = view.gitTail({ name: 'repo', branch: 'debug-bustem', ahead: 0, behind: 0, linked: true }, 1, 'debug-bustem', t, { id: 'y' });
-    assert.ok(!quiet.items.some(i => i.items?.[0] === 'debug-bustem'), 'a worktree named after its branch repeats nothing');
-    console.log('PASS worktree rows show a branch only when the name differs');
+    for (const id of ['a', 'b']) {
+      const line = view.row(stack.find(r => r.w.id === id), t).items[1];
+      const branch = line.items.find(c => c.id === `branch-${id}`);
+      assert.deepEqual(branch.items.map(child => child.items[0]), [stack.find(r => r.w.id === id).g.branch],
+        'worktree metadata starts with the branch text, without a repeated branch glyph');
+    }
 
-    // --- git state and the fetch arrow (the viewer owns git; no gh here) ---
+    // Typing a branch name must not resolve to a longer branch that contains it.
+    view.branches = [{ name: 'chore/main-gen-rayo-to-massive', path: '' }, { name: 'mainline', path: '' }, { name: 'main', path: '' }];
+    view.input = { value: () => 'main' };
+    assert.deepEqual([...view.rows().map(b => b.name)], ['main', 'mainline', 'chore/main-gen-rayo-to-massive'],
+      'the exact branch name comes first, then prefixes, then substrings');
+    console.log('PASS branch search ranks the exact name first');
+
     view.watch = () => {};
     const key = JSON.stringify([null, cwd]);
-    async function verify(name, ahead, behind, red) {
+    async function verify(name, ahead, behind, label) {
       await view.check(key, {});
       const g = view.git[key];
       assert.ok(g, `${name}: git state loaded`);
       assert.deepEqual([g.ahead, g.behind], [ahead, behind], name);
-      const button = view.fetchButton({ id: 'main' }, g, { ansi4: 'blue' });
-      assert.equal(button.items[0].text_color, red ? '#ef4444' : 'blue', name);
-      assert.equal(button.items.length, red ? 2 : 1, `${name}: badge visibility`);
-      if (red) assert.equal(button.items[1].items[0], String(behind));
-      if (ahead && behind) {
-        assert.match(button.tooltip, /diverged/);
-        assert.doesNotMatch(button.tooltip, /push after rebase/, 'divergence cannot prescribe a push');
-      }
+      const button = view.fetchButton({ id: 'main' }, g, t);
+      assert.equal(button.items[1]?.items[0] ?? '', label);
+      if (ahead && behind) assert.match(button.tooltip, /Diverged/);
       console.log(`PASS ${name}: ahead ${ahead}, behind ${behind}`);
     }
     git('init', '--bare', path.join(dir, 'origin.git'));
@@ -321,25 +351,25 @@ async function main() {
     git('checkout', '-b', 'feature');
     fs.writeFileSync(path.join(cwd, 'feature.txt'), 'feature\n');
     git('add', '.'); git('commit', '-m', 'feature'); git('push', '-u', 'origin', 'feature');
-    await verify('up to date', 0, 0, false);
+    await verify('up to date', 0, 0, '');
     fs.writeFileSync(path.join(cwd, 'remote.txt'), 'remote\n');
     git('add', '.'); git('commit', '-m', 'remote change'); git('push');
     git('reset', '--hard', 'HEAD~'); // Only this disposable fixture, never a user's checkout.
-    await verify('strictly behind', 0, 1, true);
+    await verify('strictly behind', 0, 1, '↓1');
     git('merge', '--ff-only', '@{upstream}');
     fs.writeFileSync(path.join(cwd, 'local.txt'), 'local\n');
     git('add', '.'); git('commit', '-m', 'unpublished change');
-    await verify('ahead only', 1, 0, false);
+    await verify('ahead only', 1, 0, '↑1');
     const upstream = git('rev-parse', '@{upstream}');
     const independent = git('commit-tree', 'HEAD^{tree}', '-p', upstream, '-m', 'independent remote commit');
     git('update-ref', 'refs/remotes/origin/feature', independent);
-    await verify('independent local and remote commits', 1, 1, false);
+    await verify('independent local and remote commits', 1, 1, '↑1 ↓1');
     git('update-ref', 'refs/remotes/origin/feature', upstream);
     git('checkout', 'main');
     fs.writeFileSync(path.join(cwd, 'base.txt'), 'updated base\n');
     git('add', '.'); git('commit', '-m', 'advance base'); git('push');
     git('checkout', 'feature'); git('rebase', 'origin/main');
-    await verify('rebased onto main, not pushed', 4, 2, false);
+    await verify('rebased onto main, not pushed', 4, 2, '↑4 ↓2');
     assert.ok(moves.every(([name]) => name === 'space.move'), 'only ordering moves are issued');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
