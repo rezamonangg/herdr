@@ -157,14 +157,18 @@ async function main() {
     assert.equal(nestedRow.items[0].items.find(c => c.id === 'sub-a').items[1].items[0], '1', 'a nested fold counts only its own rows');
     assert.equal(nested(nestedRow).tooltip, 'Show 1 stacked worktree', 'one row reads singular');
     view.foldedSpaces = new Set();
-    // The row itself does both: select it and fold its subtree.
+    // The row selects; only the name folds its subtree.
     view.foldedSpaces = new Set();
     view.pressed = 'main'; view.over = 'main';
     const clickCx = { stop_propagation() {}, notify() {} };
     const rowMark = moves.length;
-    view.row(by('main'), t).events.on_mouse_up({}, clickCx);
-    assert.deepEqual([...view.foldedSpaces], ['main'], 'a click on the parent row folds the subtree');
+    const mainRow = view.row(by('main'), t);
+    mainRow.events.on_mouse_up({}, clickCx);
+    assert.deepEqual([...view.foldedSpaces], [], 'a click elsewhere on the row leaves the subtree alone');
     assert.deepEqual([...moves.slice(rowMark).map(([name]) => name)], ['space.select'], 'and it still selects the space');
+    const nameEl = mainRow.items[0].items.find(c => c.id === 'name-main');
+    nameEl.events.on_click({}, clickCx);
+    assert.deepEqual([...view.foldedSpaces], ['main'], 'a click on the space name folds the subtree');
     view.pressed = 'b'; view.over = 'b';
     const leafMark = moves.length;
     view.row(by('b'), t).events.on_mouse_up({}, clickCx);

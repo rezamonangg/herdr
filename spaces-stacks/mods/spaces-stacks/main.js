@@ -627,7 +627,6 @@ export default class Spaces extends View {
           if (index !== -1) run("space.move", { id: from, index: index + 1 });
         } else if (from === w.id) {
           run("space.select", { id: w.id });
-          if (kids) this.toggleFold(w.id, cx);
         }
         cx.notify();
       })
@@ -637,8 +636,11 @@ export default class Spaces extends View {
           .gap(5)
           .items_center()
           .when(!(depth > 0), el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(w.name))))
-          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground)
-            .when(on, el => el.font_bold()).tooltip(w.name).child(w.name))
+          // Folding belongs to the name only; the rest of the row selects,
+          // drags and opens its menu without touching the subtree.
+          .child(div().id(`name-${w.id}`).flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground)
+            .when(on, el => el.font_bold()).tooltip(w.name).child(w.name)
+            .when(Boolean(kids), el => el.on_click((_e, cx) => { cx.stop_propagation(); this.toggleFold(w.id, cx); })))
           // Folded, the row still says how many worktrees it is hiding: a
           // worktree mark and the count, in the space's own color.
           .when(Boolean(kids) && this.foldedSpaces?.has(w.id), el => el.child(h_flex().id(`sub-${w.id}`).flex_none().gap(3).px(4).rounded(7).items_center().bg(t.raised)

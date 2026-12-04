@@ -64,7 +64,7 @@ GitHub Spaces        main  ↓2
 - No PR on the branch, or a base branch with no space here → direct child of the main checkout.
 - A repo with no main checkout space roots the tree at each worktree whose parent is not among the spaces; a worktree whose base is another worktree here still nests under it.
 - Two PRs retargeted at each other cannot loop: each space appears once.
-- Clicking a row with worktrees under it selects that space and folds or unfolds its subtree; its chevron does the same without switching. Folded, the chevron carries how many worktrees it hides. Leaf rows only select. Folds are remembered per space and survive reloads.
+- Clicking a space's **name** selects that space and folds or unfolds its subtree; clicking anywhere else on the row only selects, drags or opens its menu. The chevron folds without switching. Folded, the chevron carries how many worktrees it hides. Folds are remembered per space and survive reloads.
 - A folded row keeps its line; its hidden worktrees are still reordered, polled and counted as usual. The compact rail ignores folds and lists every space.
 - Hover a mark for its PR number and status.
 
