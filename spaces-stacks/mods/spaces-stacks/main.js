@@ -834,9 +834,16 @@ export default class Spaces extends View {
     });
   }
 
+  // Exact name first, then prefixes, then other substring matches: typing
+  // "main" must not put "chore/main-..." above the branch called main.
   rows() {
     const q = (this.input?.value() ?? "").toLowerCase();
-    return (this.branches ?? []).filter(b => !q || b.name.toLowerCase().includes(q));
+    if (!q) return this.branches ?? [];
+    const rank = (b) => {
+      const name = b.name.toLowerCase();
+      return name === q ? 0 : name.startsWith(q) ? 1 : 2;
+    };
+    return (this.branches ?? []).filter(b => b.name.toLowerCase().includes(q)).sort((a, b) => rank(a) - rank(b));
   }
 
   // The space already showing that branch, if any: jumping there is what

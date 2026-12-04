@@ -317,6 +317,13 @@ async function main() {
         'worktree metadata starts with the branch text, without a repeated branch glyph');
     }
 
+    // Typing a branch name must not resolve to a longer branch that contains it.
+    view.branches = [{ name: 'chore/main-gen-rayo-to-massive', path: '' }, { name: 'mainline', path: '' }, { name: 'main', path: '' }];
+    view.input = { value: () => 'main' };
+    assert.deepEqual([...view.rows().map(b => b.name)], ['main', 'mainline', 'chore/main-gen-rayo-to-massive'],
+      'the exact branch name comes first, then prefixes, then substrings');
+    console.log('PASS branch search ranks the exact name first');
+
     view.watch = () => {};
     const key = JSON.stringify([null, cwd]);
     async function verify(name, ahead, behind, label) {
