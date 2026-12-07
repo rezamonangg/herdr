@@ -225,6 +225,32 @@ async function main() {
     assert.equal(scrolled.length, 2, 'a real resize still reveals the active space');
     console.log('PASS only a real resize moves the list');
 
+    const smallList = spaces;
+    const smallShown = view.shown;
+    spaces = Array.from({ length: 60 }, (_, i) => ({
+      id: `long-${i}`, name: `Space ${i}`, active: i === 59, machine: i === 59 ? 'remote' : null,
+    }));
+    view.shown = new Set(spaces.map(s => s.id));
+    view.viewport = { top: 0, height: 340 };
+    scrolled.length = 0;
+    let children = view.render().items[1].items;
+    assert.ok(children.some(child => child.id === 'space-long-0'));
+    assert.ok(!children.some(child => child.id === 'space-long-30'), 'offscreen spaces have no interactive row');
+    assert.equal(children[scrolled[0]].id, 'space-long-59', 'a faraway active space remains a native scroll target');
+    assert.equal(children.reduce((sum, child) => sum + child.h + (typeof child.mt === 'number' ? child.mt : 0), 0), 60 * 39 + 2 * 26,
+      'spacers retain the exact heights of hidden spaces and machine headers');
+    scrolled.length = 0;
+    view.viewport = { top: 26 + 30 * 39, height: 340 };
+    children = view.render().items[1].items;
+    const previouslyHidden = children.find(child => child.id === 'space-long-30');
+    assert.equal(typeof previouslyHidden?.events.on_mouse_down, 'function', 'scrolling mounts the interactive row');
+    assert.ok(!children.some(child => child.id === 'space-long-0'));
+    assert.deepEqual(scrolled, [], 'scrolling away does not reveal the same active space again');
+    spaces = smallList;
+    view.shown = smallShown;
+    delete view.viewport;
+    console.log('PASS long grouped lists mount only nearby space rows and keep native scrolling');
+
     // The sidebar hands github-spaces the checkouts it knows, spaces included.
     view.publish();
     const published = storage.get('spaces.git');

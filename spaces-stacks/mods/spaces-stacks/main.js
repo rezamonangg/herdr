@@ -32,6 +32,7 @@ function place(s, ps) {
   return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
 }
 const RAIL_CELL = 32;
+const ROW_BUFFER = 128;
 // A space's name and its git tail never shrink below this, so a short one ("api")
 // stays readable instead of turning into an ellipsis next to a long branch.
 const SIDE_MIN = 48;
@@ -124,6 +125,14 @@ export default class Spaces extends View {
     this.loadFolds();
     this.colorize();
     this.refreshMachines(cx);
+    // The handle reports the laid-out offset for wheel, scrollbar and programmatic scrolls.
+    cx.timer.every(32, cx => {
+      const top = this.scroll.offset().y;
+      const height = this.scroll.viewport_size().height;
+      if (!height || (height === this.viewport?.height && Math.abs(top - this.viewport.top) < ROW_BUFFER / 2)) return;
+      this.viewport = { top, height };
+      cx.notify();
+    });
     cx.timer.every(15000, cx => this.refreshMachines(cx));
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, (cx) => this.checkNew(cx));
@@ -484,8 +493,12 @@ export default class Spaces extends View {
   // The rows, under a header per machine once one isn't this computer.
   grouped(t, collapsed) {
     const rows = collapsed ? this.ordered() : this.opened(this.ordered());
-    const draw = (r, i, group) => collapsed ? this.compact(r, t)
-      : this.row(r, t, !(group[i + 1]?.depth > 0));
+    const draw = (r, i, group) => {
+      if (collapsed) return { height: 26, draw: () => this.compact(r, t) };
+      const style = this.rowStyle(r);
+      return { height: style.height + style.margin, draw: () => this.row(r, t, !(group[i + 1]?.depth > 0), style) };
+    };
+    const fixed = (element, height) => ({ height, draw: () => element });
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
     this.activeAt = -1;
@@ -496,7 +509,7 @@ export default class Spaces extends View {
       return layout === "loading" || (!layout && this.machines.some(k => k.name === m && k.state === "connected"))
         || spaces().some(s => (s.machine ?? null) === m && !this.shown.has(s.id));
     };
-    const loadingRow = m => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, el => el.justify_center()).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…");
+    const loadingRow = m => fixed(h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, el => el.justify_center()).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…"), 28);
     if (!remote.length) {
       if (loading(null) && !rows.length) return [loadingRow(null)];
       this.activeAt = rows.findIndex(r => r.w.active);
@@ -547,22 +560,49 @@ export default class Spaces extends View {
           .child(h_flex().size(18).rounded(5).border_1().border_color(t.dim).items_center().justify_center()
             .child(svg("mods/workspace-chrome/plus.svg").size(10))))
         .when(!collapsed, el => el.child(svg("mods/workspace-chrome/plus.svg").size(12)).child("New space there"));
-      if (!collapsed && rebuilt) { before += 1; return [head]; }
       const cell = collapsed ? railCell : (el) => el;
-      const guidance = !collapsed && login ? [v_flex().px(8).pb(6).gap(3).flex_none()
+      const header = fixed(cell(head), collapsed ? 30 : 26);
+      if (!collapsed && rebuilt) { before += 1; return [header]; }
+      const guidance = !collapsed && login ? [fixed(v_flex().h(48).px(8).pb(6).gap(3).flex_none()
         .child(div().text_size(11).text_color(t.blocked).child("needs a login: run"))
         .child(h_flex().gap(5).items_center()
           .child(div().flex_1().min_w(0).truncate().tooltip(login).text_size(11).text_color(t.muted).child(login))
           .child(div().id(`machine-login-copy-${m}`).flex_none().px(5).py(2).rounded(4)
             .text_size(11).text_color(t.foreground).bg(t.raised).cursor_pointer().hover(s => s.bg(t.hover))
             .on_click((_e, cx) => { cx.stop_propagation(); cx.write_to_clipboard(login); this.copiedLogin = login; cx.notify(); })
-            .child(this.copiedLogin === login ? "Copied" : "Copy")))] : [];
-      const items = [cell(head), ...guidance, ...(folded ? [] : mine.length ? mine.map(draw) : [loading(m) ? loadingRow(m) : cell(empty)])];
+            .child(this.copiedLogin === login ? "Copied" : "Copy"))), 48)] : [];
+      const items = [header, ...guidance, ...(folded ? [] : mine.length ? mine.map(draw) : [loading(m) ? loadingRow(m) : fixed(cell(empty), 28)])];
       const first = folded ? -1 : mine.findIndex(r => r.w.active);
       if (first >= 0) this.activeAt = before + 1 + guidance.length + first;
       before += items.length;
       return items;
     });
+  }
+
+  visibleChildren(items) {
+    // Until the first measure, draw a screenful around the top instead of blank spacers.
+    const { top, height } = this.viewport ?? { top: 0, height: 1200 };
+    const active = this.activeAt;
+    const children = [];
+    let y = 0;
+    let skipped = 0;
+    const flush = () => {
+      if (skipped) children.push(div().h(skipped).flex_none());
+      skipped = 0;
+    };
+    for (const [i, item] of items.entries()) {
+      // Keep the active child mounted so the native scroll handle can reveal it.
+      if (i === active || (y + item.height > top - ROW_BUFFER && y < top + height + ROW_BUFFER)) {
+        flush();
+        if (i === active) this.activeAt = children.length;
+        children.push(item.draw());
+      } else {
+        skipped += item.height;
+      }
+      y += item.height;
+    }
+    flush();
+    return children;
   }
 
   branchLabel(w, g, t, tint) {
@@ -576,25 +616,32 @@ export default class Spaces extends View {
       .child(div().min_w(0).truncate().child(branch));
   }
 
-  row({ w, i, g, depth, kids, sub }, t, endsGroup = true) {
+  rowStyle({ g, depth }) {
+    const pr = this.prFor(g);
+    const mark = pr && (g?.linked || pr.state === "OPEN");
+    const details = g && (g.linked || mark);
+    return { pr, mark, details, height: details ? (depth ? 42 : 46) : 34, margin: depth ? 3 : 5 };
+  }
+
+  row(r, t, endsGroup = true, style = this.rowStyle(r)) {
+    const { w, i, g, depth, kids, sub } = r;
+    const { pr, mark, details, height, margin } = style;
     const on = w.active;
     const fromIndex = this.pressed === null ? -1 : spaces().findIndex(s => s.id === this.pressed);
     const colors = this.colorsView ?? {};
     const color = colors[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
-    const pr = this.prFor(g);
-    const mark = pr && (g?.linked || pr.state === "OPEN");
-    const details = g && (g.linked || mark);
     const indent = depth * 14;
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
       .px(8)
-      .h(details ? (depth ? 42 : 46) : 34)
+      .h(height)
       .flex_none()
       .justify_center()
-      .when(!depth, el => el.mt(5).rounded_t(7))
-      .when(depth > 0, el => el.ml(indent).mt(3).rounded(8)
+      .mt(margin)
+      .when(!depth, el => el.rounded_t(7))
+      .when(depth > 0, el => el.ml(indent).rounded(8)
         .border_1().border_color(on ? fill : "#90a8c428"))
       .when(!depth && endsGroup, el => el.rounded_b(7))
       .when(on, (el) => el.bg(t.selected))
@@ -933,7 +980,7 @@ export default class Spaces extends View {
     const t = theme();
     const collapsed = narrow();
     const sp = spaces();
-    const list = this.grouped(t, collapsed);
+    const list = this.visibleChildren(this.grouped(t, collapsed));
     // Bring the active space into view when it changes — not when its index does:
     // a PR refresh re-nests rows above it, and following the index yanks the list
     // away from whatever the person scrolled up to.
