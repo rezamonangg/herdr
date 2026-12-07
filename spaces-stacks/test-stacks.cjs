@@ -246,9 +246,25 @@ async function main() {
     assert.equal(typeof previouslyHidden?.events.on_mouse_down, 'function', 'scrolling mounts the interactive row');
     assert.ok(!children.some(child => child.id === 'space-long-0'));
     assert.deepEqual(scrolled, [], 'scrolling away does not reveal the same active space again');
+    const built = view.items;
+    view.scrolled = true;
+    view.viewport = { top: 0, height: 340 };
+    view.scrolled = true;
+    const earlier = view.render().items[1].items;
+    view.scrolled = true;
+    children = view.render().items[1].items;
+    assert.ok(!children.some(child => earlier.includes(child)), 'a reused row list builds fresh elements: they are single-use');
+    view.scrolled = true;
+    children = view.render().items[1].items;
+    assert.equal(view.items, built, 'a scroll-only render reuses the built rows');
+    assert.ok(children.some(child => child.id === 'space-long-0'), 'and still moves the drawn window');
+    spaces = spaces.map(s => ({ ...s, active: s.id === 'long-1' }));
+    view.scrolled = true;
+    view.render();
+    assert.notEqual(view.items, built, 'a changed space list is rebuilt even in a scroll render');
     spaces = smallList;
     view.shown = smallShown;
-    delete view.viewport;
+    delete view.viewport; view.items = null; view.scrolled = false;
     console.log('PASS long grouped lists mount only nearby space rows and keep native scrolling');
 
     // The sidebar hands github-spaces the checkouts it knows, spaces included.

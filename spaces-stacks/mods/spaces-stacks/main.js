@@ -32,7 +32,11 @@ function place(s, ps) {
   return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
 }
 const RAIL_CELL = 32;
-const ROW_BUFFER = 128;
+// Rows are drawn this far past each edge of the viewport (about a screen), so a
+// fast flick lands on rows, not spacers, before the next redraw; the viewport
+// is re-read once the list has moved SCROLL_STEP.
+const ROW_BUFFER = 600;
+const SCROLL_STEP = 150;
 // A space's name and its git tail never shrink below this, so a short one ("api")
 // stays readable instead of turning into an ellipsis next to a long branch.
 const SIDE_MIN = 48;
@@ -129,8 +133,9 @@ export default class Spaces extends View {
     cx.timer.every(32, cx => {
       const top = this.scroll.offset().y;
       const height = this.scroll.viewport_size().height;
-      if (!height || (height === this.viewport?.height && Math.abs(top - this.viewport.top) < ROW_BUFFER / 2)) return;
+      if (!height || (height === this.viewport?.height && Math.abs(top - this.viewport.top) < SCROLL_STEP)) return;
       this.viewport = { top, height };
+      this.scrolled = true; // the next render only moves the drawn window
       cx.notify();
     });
     cx.timer.every(15000, cx => this.refreshMachines(cx));
@@ -498,7 +503,8 @@ export default class Spaces extends View {
       const style = this.rowStyle(r);
       return { height: style.height + style.margin, draw: () => this.row(r, t, !(group[i + 1]?.depth > 0), style) };
     };
-    const fixed = (element, height) => ({ height, draw: () => element });
+    // Built on draw: an element is single-use, and these items outlive a render.
+    const fixed = (build, height) => ({ height, draw: build });
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
     this.activeAt = -1;
@@ -509,7 +515,7 @@ export default class Spaces extends View {
       return layout === "loading" || (!layout && this.machines.some(k => k.name === m && k.state === "connected"))
         || spaces().some(s => (s.machine ?? null) === m && !this.shown.has(s.id));
     };
-    const loadingRow = m => fixed(h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, el => el.justify_center()).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…"), 28);
+    const loadingRow = m => fixed(() => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, el => el.justify_center()).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…"), 28);
     if (!remote.length) {
       if (loading(null) && !rows.length) return [loadingRow(null)];
       this.activeAt = rows.findIndex(r => r.w.active);
@@ -524,9 +530,9 @@ export default class Spaces extends View {
       const rebuilt = this.rebuilt(machine) || !!repair;
       const login = machine?.state === "needs_login" ? `hc machine login ${m}` : null;
       const folded = this.folded.has(m);
-      const icon = svg(`mods/workspace-chrome/${m ? "server" : "monitor"}.svg`).size(13).flex_none();
-      const badge = div().absolute().right(-3).bottom(-2).size(6).rounded(3).border_1().border_color(t.chrome).bg(connected ? t.ansi2 : t.dim);
-      const head = h_flex().id(`machine-${m ?? "local"}`).h(26).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().text_size(11).text_color(t.dim)
+      const icon = () => svg(`mods/workspace-chrome/${m ? "server" : "monitor"}.svg`).size(13).flex_none();
+      const badge = () => div().absolute().right(-3).bottom(-2).size(6).rounded(3).border_1().border_color(t.chrome).bg(connected ? t.ansi2 : t.dim);
+      const head = () => h_flex().id(`machine-${m ?? "local"}`).h(26).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().text_size(11).text_color(t.dim)
         .when(collapsed, el => el.mt(4).w(RAIL_CELL).justify_center().rounded(6).tooltip(login ? `${m} needs a login: run ${login}. Click for Copy.` : m ? `${m} · ${connected ? "connected" : (machine?.state ?? "asleep").replace(/_/g, " ")}` : "This computer"))
         .cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => {
@@ -538,8 +544,8 @@ export default class Spaces extends View {
         .when(machine?.keeps_running_after_logout === false, el => el.child(div().id(`machine-logout-${m}`)
           .flex_none().text_color(t.blocked).tooltip("Agents stop when you disconnect. Click for the fix.")
           .on_click((_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "machine-add", kind: "dialog", width: 560 }); }).child("⚠")))
-        .when(!collapsed, el => el.child(icon))
-        .when(collapsed, el => el.child(div().relative().flex_none().child(icon).when(Boolean(m), el => el.child(badge))))
+        .when(!collapsed, el => el.child(icon()))
+        .when(collapsed, el => el.child(div().relative().flex_none().child(icon()).when(Boolean(m), el => el.child(badge()))))
         .when(!collapsed, el => el.child(div().flex_1().truncate().child(m ?? "This computer"))
           .when(!connected && !rebuilt && !login, el => el.child(div().flex_none().child((machine?.state ?? "asleep").replace(/_/g, " "))))
           .when(rebuilt, el => el.child(h_flex().flex_none().gap(3).items_center()
@@ -553,7 +559,7 @@ export default class Spaces extends View {
             .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).child("+")))
           .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
           .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none()));
-      const empty = h_flex().id(`machine-new-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().rounded(7)
+      const empty = () => h_flex().id(`machine-new-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().rounded(7)
         .text_size(12).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
         .on_click(() => run("space.new", { machine: m ?? "" }))
         .when(collapsed, el => el.w(RAIL_CELL).rounded(6).justify_center().tooltip(`New space on ${m ?? "this computer"}`)
@@ -561,9 +567,9 @@ export default class Spaces extends View {
             .child(svg("mods/workspace-chrome/plus.svg").size(10))))
         .when(!collapsed, el => el.child(svg("mods/workspace-chrome/plus.svg").size(12)).child("New space there"));
       const cell = collapsed ? railCell : (el) => el;
-      const header = fixed(cell(head), collapsed ? 30 : 26);
+      const header = fixed(() => cell(head()), collapsed ? 30 : 26);
       if (!collapsed && rebuilt) { before += 1; return [header]; }
-      const guidance = !collapsed && login ? [fixed(v_flex().h(48).px(8).pb(6).gap(3).flex_none()
+      const guidance = !collapsed && login ? [fixed(() => v_flex().h(48).px(8).pb(6).gap(3).flex_none()
         .child(div().text_size(11).text_color(t.blocked).child("needs a login: run"))
         .child(h_flex().gap(5).items_center()
           .child(div().flex_1().min_w(0).truncate().tooltip(login).text_size(11).text_color(t.muted).child(login))
@@ -571,7 +577,7 @@ export default class Spaces extends View {
             .text_size(11).text_color(t.foreground).bg(t.raised).cursor_pointer().hover(s => s.bg(t.hover))
             .on_click((_e, cx) => { cx.stop_propagation(); cx.write_to_clipboard(login); this.copiedLogin = login; cx.notify(); })
             .child(this.copiedLogin === login ? "Copied" : "Copy"))), 48)] : [];
-      const items = [header, ...guidance, ...(folded ? [] : mine.length ? mine.map(draw) : [loading(m) ? loadingRow(m) : fixed(cell(empty), 28)])];
+      const items = [header, ...guidance, ...(folded ? [] : mine.length ? mine.map(draw) : [loading(m) ? loadingRow(m) : fixed(() => cell(empty()), 28)])];
       const first = folded ? -1 : mine.findIndex(r => r.w.active);
       if (first >= 0) this.activeAt = before + 1 + guidance.length + first;
       before += items.length;
@@ -980,7 +986,12 @@ export default class Spaces extends View {
     const t = theme();
     const collapsed = narrow();
     const sp = spaces();
-    const list = this.visibleChildren(this.grouped(t, collapsed));
+    // A scroll-only render reuses the last built rows: ordering them is the costly part.
+    const key = `${collapsed}|${sp.map(p => p.id + (p.active ? "*" : "")).join()}`;
+    if (this.scrolled && this.items && this.itemsKey === key) this.activeAt = this.activeFull;
+    else { this.items = this.grouped(t, collapsed); this.itemsKey = key; this.activeFull = this.activeAt; }
+    this.scrolled = false;
+    const list = this.visibleChildren(this.items);
     // Bring the active space into view when it changes — not when its index does:
     // a PR refresh re-nests rows above it, and following the index yanks the list
     // away from whatever the person scrolled up to.
